@@ -8,6 +8,8 @@
 
 #include <cstdint>
 
+#include <QStringList>
+
 #undef DVAPI
 #undef DVVAR
 
@@ -275,8 +277,16 @@ public:
   std::string getValueAsString() override { return std::to_string(m_value); }
   void accept(Visitor &v) override { v.visit(this); };
 
+  // Used only for styling in Qt: the colors of dots shown by the name, as
+  // QColor names
+  QStringList getIndicatorColors() const { return m_indicatorColors; }
+  void setIndicatorColors(const QStringList &colors) {
+    m_indicatorColors = colors;
+  }
+
 private:
   bool m_value;
+  QStringList m_indicatorColors;
 };
 
 //---------------------------------------------------------

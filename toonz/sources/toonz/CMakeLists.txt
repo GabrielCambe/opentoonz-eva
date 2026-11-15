@@ -60,6 +60,8 @@ set(MOC_HEADERS
     linesfadepopup.h
     lipsyncpopup.h
     autolipsyncpopup.h
+    soundtranscriber.h
+    transcribepopup.h
     loadfolderpopup.h
     locatorpopup.h
     magpiefileimportpopup.h
@@ -153,6 +155,7 @@ if(PLATFORM EQUAL 64)
         ../stopmotion/stopmotionlight.h
         ../aiassist/comfyclient.h
         ../aiassist/graphtemplate.h
+        ../aiassist/graphconvert.h
         ../aiassist/aiassistcontroller.h
         cameracapturelevelcontrol.h
         penciltestpopup.h
@@ -212,6 +215,7 @@ set(HEADERS
     xdtsio.h
     sxfio.h
     levelcommand.h
+    transcriptalign.h
 # Tracker file
     ObjectTracker.h
     dummyprocessor.h
@@ -293,6 +297,9 @@ set(SOURCES
     levelsettingspopup.cpp
     lipsyncpopup.cpp
     autolipsyncpopup.cpp
+    soundtranscriber.cpp
+    transcribepopup.cpp
+    transcriptalign.cpp
     magpiefileimportpopup.cpp
     outputsettingspopup.cpp
     overwritepopup.cpp
@@ -428,6 +435,7 @@ if(PLATFORM EQUAL 64)
         ../stopmotion/stopmotionlight.cpp
         ../aiassist/comfyclient.cpp
         ../aiassist/graphtemplate.cpp
+        ../aiassist/graphconvert.cpp
         ../aiassist/aiassistcontroller.cpp
         cameracapturelevelcontrol.cpp
         penciltestpopup.cpp

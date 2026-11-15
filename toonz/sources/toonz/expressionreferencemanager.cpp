@@ -32,6 +32,9 @@
 
 #include <QList>
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 #include <boost/xpressive/xpressive_static.hpp>
 #include <boost/xpressive/regex_actions.hpp>
 
@@ -334,8 +337,12 @@ void ExpressionReferenceManager::onXsheetSwitched() {
 //----------------------------------------------------------------------------
 
 void ExpressionReferenceManager::onXsheetChanged() {
+  TPROF_SCOPE(sp_x, "exprRefMgr.onXsheetChanged");
   TXsheet* xsh = TApp::instance()->getCurrentXsheet()->getXsheet();
-  m_model->refreshData(xsh);
+  {
+    TPROF_TIME("exprRefMgr.refreshData");
+    m_model->refreshData(xsh);
+  }
   // remove deleted parameters
   QList<TDoubleParam*> paramSet;
   for (int i = 0; i < m_model->getStageObjectsChannelCount(); i++) {
@@ -344,6 +351,10 @@ void ExpressionReferenceManager::onXsheetChanged() {
   for (int i = 0; i < m_model->getFxsChannelCount(); i++) {
     gatherParams(m_model->getFxChannel(i), paramSet);
   }
+
+  // units = paramSet size; the scans below are QList::contains, so cost
+  // grows with the square of this.
+  sp_x.setUnits((uint64_t)paramSet.size());
 
   // remove deleted parameter from reference map
   for (auto itr = info(xsh).begin(); itr != info(xsh).end();) {

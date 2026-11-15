@@ -46,6 +46,9 @@
 #include <QToolBar>
 #include <QAction>
 
+#define PROF_MODULE "toonzqt"
+#include "toonzprofiling.h"
+
 using namespace DVGui;
 
 TEnv::IntVar FunctionEditorToggleStatus("FunctionEditorToggleStatus", 0);
@@ -352,6 +355,7 @@ void FunctionViewer::rebuildModel() {
 //-----------------------------------------------------------------------------
 
 void FunctionViewer::refreshModel() {
+  TPROF_TIME("slot.FunctionViewer.refreshModel");
   TXsheet *xsh = m_xshHandle ? m_xshHandle->getXsheet() : 0;
 
   m_functionGraph->getModel()->refreshData(xsh);

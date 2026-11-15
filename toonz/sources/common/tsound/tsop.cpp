@@ -6,6 +6,9 @@
 #include "tsop.h"
 #include "tsound_t.h"
 
+#define PROF_MODULE "tnzcore"
+#include "toonzprofiling.h"
+
 // TRop::ResampleFilterType Tau_resample_filter = Hamming3;
 
 //---------------------------------------------------------
@@ -664,6 +667,11 @@ void convertWithoutResampling(TSoundTrackP &dst, const TSoundTrackP &src) {
 
 TSoundTrackP TSop::convert(const TSoundTrackP &src,
                            const TSoundTrackFormat &dstFormat) {
+  // units = source samples converted. The whole level gets converted even when
+  // the caller only needs a few frames of it.
+  TPROF_SCOPE(sp_t, "TSop::convert");
+  sp_t.setUnits((uint64_t)(src->getSampleCount() > 0 ? src->getSampleCount()
+                                                     : 0));
   TINT32 dstSampleCount =
       (TINT32)(src->getSampleCount() *
                (dstFormat.m_sampleRate / (double)src->getSampleRate()));

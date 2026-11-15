@@ -64,6 +64,9 @@
 #include <QApplication>
 #include <QDesktopWidget>
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 //===================================================================
 
 namespace {
@@ -467,6 +470,7 @@ void TApp::onXsheetSwitched() {
 //-----------------------------------------------------------------------------
 
 void TApp::onXsheetChanged() {
+  TPROF_TIME("slot.TApp.onXsheetChanged");
   updateXshLevel();
   updateCurrentFrame();
   // update current tool

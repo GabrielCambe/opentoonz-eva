@@ -184,6 +184,7 @@
         <command>MI_RemoveGlobalKeyframe</command>
         <separator/>
         <command>MI_LipSyncPopup</command>
+        <command>MI_TranscribeSoundColumn</command>
         <separator/>
         <command>MI_RemoveEmptyColumns</command>
         <separator/>
@@ -337,6 +338,7 @@
         <command>MI_OpenHistoryPanel</command>
         <command>MI_AudioRecording</command>
         <command>MI_OpenStopMotionPanel</command>
+        <command>MI_OpenAIAssistPanel</command>
         <command>MI_StartupPopup</command>
         <command>MI_OpenGuidedDrawingControls</command>
         <command>MI_OpenCustomPanels</command>

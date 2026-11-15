@@ -211,6 +211,15 @@ TAssistantBase::getBasePoint() const
 
 //---------------------------------------------------------------------------------------------------
 
+void TAssistantBase::linkAssistants(const TMetaObjectListCW &objects) {
+  for (TMetaObjectListCW::iterator i = objects.begin(); i != objects.end(); ++i)
+    if (*i)
+      if (const TAssistantBase *assistant = (*i)->getHandler<TAssistantBase>())
+        assistant->onLink(objects);
+}
+
+//---------------------------------------------------------------------------------------------------
+
 TIntProperty*
 TAssistantBase::createSpinProperty(const TStringId &id, int def, int min, int max, bool hasMax) {
   if (!hasMax && max < def) max = def;
@@ -886,6 +895,7 @@ TAssistant::scanAssistants(
         }
 
         TMetaImage::Reader reader(*metaImage);
+        if (doSomething) linkAssistants(*reader);
         for(TMetaObjectListCW::iterator i = reader->begin(); i != reader->end(); ++i) {
           if (*i)
           if (const TAssistant *assistant = (*i)->getHandler<TAssistant>())

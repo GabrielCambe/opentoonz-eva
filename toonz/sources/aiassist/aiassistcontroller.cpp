@@ -6,6 +6,10 @@
 #include "tapp.h"
 
 // TnzLib includes
+#include "graphconvert.h"
+#include "thirdparty.h"
+#include "toonz/toonzfolders.h"
+#include "toonz/preferences.h"
 #include "toonz/toonzscene.h"
 #include "toonz/txshlevelhandle.h"
 #include "toonz/txshsimplelevel.h"
@@ -28,6 +32,7 @@
 #include "toonz/tcamera.h"
 #include "toonz/txshleveltypes.h"
 #include "tsystem.h"
+#include "tundo.h"
 
 // TnzQt includes
 #include "toonzqt/gutil.h"
@@ -37,27 +42,21 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
-#include "tundo.h"
-
 #include <QDir>
+#include <QDesktopServices>
+#include <QJsonDocument>
+#include <QProcess>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
 #include <QPushButton>
-#include <QSettings>
 #include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
-
-//! Onde o painel guarda a URL do ComfyUI enquanto ela nao vira preferencia
-//! do OpenToonz. QSettings mantem a divergencia contra o upstream em zero
-//! arquivos extras; migrar para Preferences e trabalho da fase 4.
-const char *kUrlKey     = "aiassist/comfyui_url";
-const char *kDefaultUrl = "http://127.0.0.1:8188";
 
 //! Duas pausas porque sao dois gestos diferentes. 300 ms e a pausa entre
 //! palavras digitadas. 600 ms e a pausa entre tracos: o sinal de desenho chega
@@ -70,6 +69,13 @@ const int kDrawDebounceMs = 600;
 
 //! Prefixo dos arquivos que este painel gera. Ver currentLevelIsGenerated().
 const char *kGeneratedPrefix = "aiassist_";
+
+//! Quanto esperar o servidor responder depois de subir o processo, e de quanto
+//! em quanto tempo reperguntar. 120 s porque o ComfyUI carrega modelo na
+//! partida e numa maquina fria isso passa de um minuto; desistir antes faria o
+//! painel declarar falha de um servidor que ainda vinha.
+const int kServerWaitTimeoutMs  = 120000;
+const int kServerPollIntervalMs = 1000;
 
 //! Mantem um bool ligado enquanto vive. onInsertAsLevel() tem varias saidas
 //! antecipadas, e esquecer de desligar a flag em uma delas deixaria o gatilho
@@ -95,6 +101,35 @@ QString templatesFolder() {
       .absoluteFilePath(QStringLiteral("aiassist/graphs"));
 }
 
+//! Pasta de grafos do USUARIO, distinta dos sete de fabrica.
+//!
+//! Por que duas pastas (decisao D2): os sete grafos versionados sao referencia
+//! de fabrica. Se a edicao os sobrescrevesse, "os sete continuam funcionando"
+//! deixaria de significar algo - eles seriam justamente o que muda -, e um
+//! grafo quebrado sujaria o repositorio. Aqui a edicao e do usuario, e um
+//! git checkout continua sendo rede de seguranca.
+QString userGraphsFolder() {
+  const QString dir =
+      QString::fromStdWString(ToonzFolder::getMyModuleDir().getWideString());
+  return QDir(dir).absoluteFilePath(QStringLiteral("aiassist/graphs"));
+}
+
+//! Popula a pasta do usuario a partir da de fabrica, uma vez. NAO sobrescreve:
+//! quem ja editou um grafo nao pode ve-lo voltar ao original so por ter aberto
+//! o painel de novo.
+void seedUserGraphsFolder() {
+  QDir user(userGraphsFolder());
+  if (!user.exists()) user.mkpath(QStringLiteral("."));
+
+  QDir factory(templatesFolder());
+  if (!factory.exists()) return;
+  const QStringList filtro(QStringLiteral("*.json"));
+  for (const QString &name : factory.entryList(filtro, QDir::Files)) {
+    const QString dst = user.absoluteFilePath(name);
+    if (!QFile::exists(dst)) QFile::copy(factory.absoluteFilePath(name), dst);
+  }
+}
+
 }  // namespace
 
 //-----------------------------------------------------------------------------
@@ -108,10 +143,12 @@ AIAssistController::AIAssistController(QWidget *parent) : QWidget(parent) {
   setObjectName(QStringLiteral("AIAssistController"));
 
   m_client = new ComfyClient(this);
-  m_client->setBaseUrl(
-      QSettings()
-          .value(QLatin1String(kUrlKey), QLatin1String(kDefaultUrl))
-          .toString());
+  // A URL vive em Preferences desde a task aiassist-server-graph. Ela ficava em
+  // QSettings para manter a divergencia contra o upstream em zero arquivos, mas
+  // SC5 exige poder dizer ao usuario ONDE configurar - e QSettings cru nao e um
+  // lugar que se abre. Ver D1 em
+  // tasks/knowledge/aiassist_server_graph__design.md.
+  m_client->setBaseUrl(Preferences::instance()->getComfyUIUrl());
 
   m_templateCombo = new QComboBox(this);
   m_promptField   = new QLineEdit(this);
@@ -140,6 +177,15 @@ AIAssistController::AIAssistController(QWidget *parent) : QWidget(parent) {
   // spinner que vira caixinha em alguma maquina e pior que um spinner feio.
   m_spinTimer = new QTimer(this);
   m_spinTimer->setInterval(120);
+  m_editGraphButton   = new QPushButton(tr("Edit graph in ComfyUI"), this);
+  m_reloadGraphButton = new QPushButton(tr("Reload edited graph"), this);
+  // Recarregar so faz sentido depois de uma ida. Nasce desligado para nao
+  // oferecer uma acao que so poderia dar erro.
+  m_reloadGraphButton->setEnabled(false);
+  m_startServerButton = new QPushButton(tr("Start ComfyUI"), this);
+  // Nasce escondido: no caso normal - servidor ja de pe - ele nunca aparece, e
+  // o painel fica exatamente como era. So onServerAlive() o revela.
+  m_startServerButton->setVisible(false);
   m_generateButton = new QPushButton(tr("Generate"), this);
   m_insertButton   = new QPushButton(tr("Insert as Level"), this);
   m_previewLabel   = new QLabel(this);
@@ -165,6 +211,9 @@ AIAssistController::AIAssistController(QWidget *parent) : QWidget(parent) {
   form->addRow(QString(), m_liveCheck);
 
   QHBoxLayout *buttons = new QHBoxLayout();
+  buttons->addWidget(m_startServerButton);
+  buttons->addWidget(m_editGraphButton);
+  buttons->addWidget(m_reloadGraphButton);
   buttons->addWidget(m_generateButton);
   buttons->addWidget(m_insertButton);
 
@@ -246,15 +295,384 @@ AIAssistController::AIAssistController(QWidget *parent) : QWidget(parent) {
           &AIAssistController::onImageReady);
   connect(m_client, &ComfyClient::failed, this, &AIAssistController::onFailed);
   connect(m_client, &ComfyClient::status, this, &AIAssistController::onStatus);
+  connect(m_client, &ComfyClient::alive, this,
+          &AIAssistController::onServerAlive);
+  connect(m_startServerButton, &QPushButton::clicked, this,
+          &AIAssistController::onStartServer);
+  connect(m_editGraphButton, &QPushButton::clicked, this,
+          &AIAssistController::onEditInComfyUI);
+  connect(m_reloadGraphButton, &QPushButton::clicked, this,
+          &AIAssistController::onReloadFromComfyUI);
+  connect(m_client, &ComfyClient::workflowStored, this,
+          &AIAssistController::onWorkflowStored);
+  connect(m_client, &ComfyClient::objectInfoReady, this,
+          &AIAssistController::onObjectInfoReady);
+  connect(m_client, &ComfyClient::workflowFetched, this,
+          &AIAssistController::onWorkflowFetched);
+  connect(m_client, &ComfyClient::workflowsListed, this,
+          &AIAssistController::onWorkflowsListed);
 
   reloadTemplates();
+
+  // Pergunta o estado do servidor ao abrir. Assincrono: reloadTemplates() ja
+  // escreveu a nota de status, e onServerAlive() a reescreve quando a resposta
+  // chegar.
+  m_client->checkAlive();
+}
+
+//-----------------------------------------------------------------------------
+
+AIAssistController::~AIAssistController() {
+  // Desligar o processo ANTES que a destruicao comece a derrubar os filhos.
+  //
+  // O QProcess e filho deste painel, e destruir um QProcess que ainda roda faz
+  // ele matar o processo e emitir finished(). O slot ligado a finished() chama
+  // m_client->checkAlive() - e m_client tambem e filho deste painel, entao pode
+  // ja ter sido destruido quando isso acontece. O resultado observado foi um
+  // EXCEPTION_ACCESS_VIOLATION ao fechar o OpenToonz, com QProcess::~QProcess
+  // chamando QNetworkAccessManager::get atraves da lambda.
+  //
+  // Desconectar aqui e o que quebra essa corrente: sem o slot, o finished() da
+  // destruicao nao alcanca objeto nenhum. A ordem em que o Qt destroi os filhos
+  // deixa de importar, que e o unico jeito de isto ficar correto - a ordem nao
+  // e garantida e nao deve ser assumida.
+  if (m_serverProcess) {
+    m_serverProcess->disconnect(this);
+
+    // SC3, agora dito em voz alta. O destrutor do QProcess ja mataria o
+    // processo sozinho - foi o que se observou no p3 -, mas depender disso e
+    // fragil: e efeito colateral de quem e o dono do objeto, nao intencao
+    // declarada. Se um dia o QProcess deixar de ser filho deste painel, o
+    // servidor viraria orfao e nenhum teste falharia. Matar aqui explicitamente
+    // torna a intencao verificavel no proprio codigo.
+    //
+    // kill() e nao terminate(): no Windows terminate() manda WM_CLOSE para as
+    // janelas de topo do processo, e o ComfyUI e um processo de console sem
+    // janela - a mensagem nao chegaria e so se pagaria o timeout antes de
+    // matar assim mesmo. Travar o fechamento do OpenToonz por alguns segundos e
+    // pior que encerrar de uma vez um servidor que nao tem estado por salvar:
+    // as imagens geradas ja foram escritas em disco quando chegaram ao painel.
+    m_serverProcess->kill();
+    m_serverProcess->waitForFinished(3000);
+  }
+  // SC4 e cumprido por ausencia, e e a parte que merece ser dita: quando o
+  // servidor ja estava de pe, m_serverProcess nunca foi preenchido, entao nao
+  // ha o que desconectar nem o que matar e este bloco inteiro nao roda. O
+  // painel so pode derrubar aquilo cujo ponteiro ele guardou ao subir.
+
+  // O mesmo raciocinio para o timer de espera: ele chama m_client a cada
+  // segundo, e um tique durante a destruicao teria o mesmo destino.
+  if (m_serverWaitTimer) m_serverWaitTimer->stop();
+}
+
+//-----------------------------------------------------------------------------
+
+void AIAssistController::onServerAlive(bool isAlive, const QString &version) {
+  m_serverAlive   = isAlive;
+  m_serverVersion = version;
+
+  // O botao so existe enquanto ha o que fazer com ele.
+  m_startServerButton->setVisible(!isAlive);
+
+  // Se estavamos esperando um servidor subir e ele respondeu, a espera acabou.
+  if (isAlive && m_serverWaitTimer && m_serverWaitTimer->isActive()) {
+    m_serverWaitTimer->stop();
+    m_startServerButton->setEnabled(true);
+  }
+
+  onTemplateChanged(m_templateCombo->currentIndex());
+}
+
+//-----------------------------------------------------------------------------
+
+void AIAssistController::onEditInComfyUI() {
+  const int index = m_templateCombo->currentIndex();
+  if (index < 0 || index >= m_templates.size()) return;
+  const GraphTemplate &tpl = m_templates.at(index);
+
+  if (!m_serverAlive) {
+    m_statusLabel->setText(
+        tr("ComfyUI is not running. Start it first, then edit the graph."));
+    return;
+  }
+
+  // O grafo vai em formato de API - o mesmo que esta em disco. Quem converte
+  // para o formato do editor e o proprio frontend do ComfyUI, por
+  // app.loadApiJson(). Nao ha conversao a fazer deste lado na IDA; a volta e
+  // que precisa de GraphConvert. Ver D4 no design.
+  m_editingName = tpl.name();
+  m_editingWorkflow =
+      QStringLiteral("aiassist_") + tpl.name() + QStringLiteral(".json");
+  // A ida precisa de /object_info antes de converter, entao e assincrona: o
+  // envio acontece em onObjectInfoReady. Gravar em formato de EDITOR e nao de
+  // API e o que impede a barra lateral de Workflows de carregar o grafo
+  // destrocado - ela usa loadGraphData, que assume esse formato e nao valida.
+  m_pendingEditSend = true;
+  m_client->fetchObjectInfo();
+  m_statusLabel->setText(tr("Sending %1 to ComfyUI...").arg(tpl.name()));
+}
+
+//-----------------------------------------------------------------------------
+
+void AIAssistController::onWorkflowStored(bool ok, const QString &error) {
+  if (!ok) {
+    m_editingWorkflow.clear();
+    m_statusLabel->setText(
+        tr("Could not send the graph to ComfyUI: %1").arg(error));
+    return;
+  }
+
+  // Abrir a pagina NAO abre o nosso workflow: o frontend restaura o ultimo que
+  // esteve aberto, a partir do localStorage do navegador - que este painel, por
+  // ser outro aplicativo, nao tem como escrever. Nao ha parametro de URL para
+  // pedir um workflow especifico nesta versao. Entao a unica coisa honesta a
+  // fazer e dizer ao usuario o nome do arquivo e onde encontra-lo.
+  QDesktopServices::openUrl(QUrl(m_client->baseUrl()));
+  m_reloadGraphButton->setEnabled(true);
+  m_statusLabel->setText(
+      tr("Sent as \"%1\".\n"
+         "ComfyUI opens on whatever workflow you had last - it will NOT be "
+         "this one. Open it from the Workflows sidebar on the left, or you "
+         "will be editing a different graph.\n"
+         "Then Save, come back and press Reload edited graph. Keep the AI_ "
+         "titles on the nodes that have them - they are how this panel finds "
+         "the prompt, the sampler and the output.")
+          .arg(m_editingWorkflow));
+}
+
+//-----------------------------------------------------------------------------
+
+void AIAssistController::onReloadFromComfyUI() {
+  if (m_editingWorkflow.isEmpty()) return;
+  // /object_info primeiro: sem a ordem das entradas nao ha conversao segura.
+  // A chamada e cacheada, entao so a primeira paga os ~200 KB.
+  m_statusLabel->setText(tr("Reading the edited graph..."));
+  m_client->fetchObjectInfo();
+}
+
+//-----------------------------------------------------------------------------
+
+void AIAssistController::onObjectInfoReady(bool ok, const QString &error) {
+  if (m_editingWorkflow.isEmpty()) return;
+  if (!ok) {
+    m_pendingEditSend = false;
+    m_statusLabel->setText(
+        tr("Could not read the node definitions from ComfyUI: %1").arg(error));
+    return;
+  }
+
+  if (m_pendingEditSend) {
+    m_pendingEditSend = false;
+    const int index   = m_templateCombo->currentIndex();
+    if (index < 0 || index >= m_templates.size()) return;
+
+    QJsonObject wf;
+    QString convertError;
+    if (!GraphConvert::apiToWorkflow(m_templates.at(index).rawGraph(),
+                                     m_client->objectInfo(), wf,
+                                     convertError)) {
+      m_statusLabel->setText(convertError);
+      return;
+    }
+    // Guardado para a volta comparar: se o que voltar for identico a isto, o
+    // arquivo nunca foi salvo pelo editor.
+    m_sentWorkflow = wf;
+    m_client->storeWorkflow(m_editingWorkflow, wf);
+    return;
+  }
+
+  // Nao busca direto pelo nome que mandamos: se o usuario abriu o grafo pelo
+  // botao Load em vez da barra lateral, o Save dele gravou sob OUTRO nome - o
+  // do arquivo que ele escolheu, sem o prefixo. Listar e escolher o mais
+  // recente cobre os dois caminhos, em vez de exigir que ele acerte o nosso.
+  m_client->listWorkflows();
+}
+
+//-----------------------------------------------------------------------------
+
+void AIAssistController::onWorkflowsListed(bool ok, const QJsonArray &entries,
+                                           const QString &error) {
+  if (m_editingWorkflow.isEmpty()) return;
+  if (!ok) {
+    m_statusLabel->setText(
+        tr("Could not list the ComfyUI workflows: %1").arg(error));
+    return;
+  }
+
+  // Os dois nomes possiveis: o que mandamos, e o do proprio template - que e
+  // como o arquivo se chama na sua pasta de grafos, e portanto o nome sob o
+  // qual o Save o grava quando ele foi aberto pelo Load.
+  const QString mine = m_editingWorkflow;
+  const QString his  = m_editingName + QStringLiteral(".json");
+  QString best;
+  double bestTime = -1.0;
+  for (const QJsonValue &v : entries) {
+    const QJsonObject e = v.toObject();
+    const QString path  = e.value(QStringLiteral("path")).toString();
+    if (path != mine && path != his) continue;
+    const double modified = e.value(QStringLiteral("modified")).toDouble();
+    if (modified > bestTime) {
+      bestTime = modified;
+      best     = path;
+    }
+  }
+
+  if (best.isEmpty()) {
+    m_statusLabel->setText(
+        tr("Could not find \"%1\" in ComfyUI. Send it again with Edit graph "
+           "in ComfyUI.")
+            .arg(mine));
+    return;
+  }
+
+  m_fetchingWorkflow = best;
+  m_client->fetchWorkflow(best);
+}
+
+//-----------------------------------------------------------------------------
+
+void AIAssistController::onWorkflowFetched(bool ok, const QJsonObject &workflow,
+                                           const QString &error) {
+  if (m_editingWorkflow.isEmpty()) return;
+  if (!ok) {
+    m_statusLabel->setText(
+        tr("Could not read the edited graph. Did you save it in ComfyUI? (%1)")
+            .arg(error));
+    return;
+  }
+
+  // Se o que voltou e identico ao que foi mandado, o usuario provavelmente
+  // editou outro workflow - ou esqueceu de salvar. Dizer isso e melhor que
+  // anunciar "carregado" e deixa-lo procurar por que nada mudou.
+  if (workflow == m_sentWorkflow) {
+    m_statusLabel->setText(
+        tr("The graph came back unchanged. Did you open \"%1\" in the "
+           "Workflows sidebar and save it? ComfyUI opens the last workflow you "
+           "used, not this one.")
+            .arg(m_editingWorkflow));
+    return;
+  }
+
+  QJsonObject api;
+  QString convertError;
+  if (!GraphConvert::workflowToApi(workflow, m_client->objectInfo(), api,
+                                   convertError)) {
+    m_statusLabel->setText(convertError);
+    return;
+  }
+
+  // SC8: validar na ENTRADA, nao na geracao. Um grafo sem AI_SAMPLER aceito
+  // aqui so falharia quando o usuario clicasse em Generate, longe da causa.
+  // Reaproveita o mesmo criterio que o painel ja usa para os sete de fabrica -
+  // dois criterios divergiriam com o tempo.
+  QString templateError;
+  const GraphTemplate candidate =
+      GraphTemplate::fromGraph(api, m_editingName, templateError);
+  if (!candidate.isValid()) {
+    m_statusLabel->setText(
+        tr("The edited graph was rejected: %1\n"
+           "Right-click the node in ComfyUI, choose Title, and set the missing "
+           "marker back.")
+            .arg(templateError));
+    return;
+  }
+
+  // So grava depois de validar. Gravar antes deixaria um grafo quebrado no
+  // disco do usuario, que o painel recusaria em toda abertura seguinte.
+  const QString dst =
+      QDir(userGraphsFolder())
+          .absoluteFilePath(m_editingName + QStringLiteral(".json"));
+  QFile f(dst);
+  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    m_statusLabel->setText(tr("Could not write %1").arg(dst));
+    return;
+  }
+  f.write(QJsonDocument(api).toJson(QJsonDocument::Indented));
+  f.close();
+
+  reloadTemplates();
+  const int idx = m_templateCombo->findText(candidate.name());
+  if (idx >= 0) m_templateCombo->setCurrentIndex(idx);
+  m_statusLabel->setText(
+      tr("Loaded the edited %1 from \"%2\". It applies from the next "
+         "generation on.")
+          .arg(candidate.name(), m_fetchingWorkflow));
+}
+
+//-----------------------------------------------------------------------------
+
+void AIAssistController::onStartServer() {
+  // Nunca subir por cima de quem ja esta atendendo. A checagem do p2 e a
+  // pre-condicao: sem ela, um segundo processo na mesma porta falharia de um
+  // jeito confuso - o ComfyUI nao avisa que a porta esta tomada de forma que o
+  // usuario entenda.
+  if (m_serverAlive) return;
+
+  QString program;
+  QStringList arguments;
+  if (!ThirdParty::comfyUILaunchCommand(program, arguments)) {
+    // Nao e erro tecnico, e configuracao faltando - e a mensagem precisa dizer
+    // ONDE resolver. Falhar em silencio aqui era o modo de falha que SC5 existe
+    // para impedir.
+    m_statusLabel->setText(
+        tr("I do not know where ComfyUI is installed. Set the folder in "
+           "File > Preferences > AI Assist - it is the one containing "
+           "python_embeded and ComfyUI/main.py."));
+    return;
+  }
+
+  if (!m_serverWaitTimer) {
+    m_serverWaitTimer = new QTimer(this);
+    m_serverWaitTimer->setInterval(kServerPollIntervalMs);
+    connect(m_serverWaitTimer, &QTimer::timeout, this, [this]() {
+      m_serverWaitMs += kServerPollIntervalMs;
+      if (m_serverWaitMs >= kServerWaitTimeoutMs) {
+        m_serverWaitTimer->stop();
+        m_startServerButton->setEnabled(true);
+        m_statusLabel->setText(
+            tr("ComfyUI did not answer within %1 seconds. It may still be "
+               "loading - check the console window it opened.")
+                .arg(kServerWaitTimeoutMs / 1000));
+        return;
+      }
+      m_statusLabel->setText(
+          tr("Starting ComfyUI... (%1s)").arg(m_serverWaitMs / 1000));
+      m_client->checkAlive();
+    });
+  }
+
+  m_serverProcess = new QProcess(this);
+  // O processo e filho: quando o OpenToonz fechar, o painel derruba este e
+  // apenas este. Guardar o ponteiro E o que torna SC4 possivel - sem ele nao
+  // haveria como distinguir o servidor que subimos de um que ja estava de pe.
+  connect(m_serverProcess,
+          QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+          [this](int, QProcess::ExitStatus) {
+            m_serverProcess->deleteLater();
+            m_serverProcess = nullptr;
+            m_client->checkAlive();
+          });
+  m_serverProcess->start(program, arguments);
+
+  if (!m_serverProcess->waitForStarted(5000)) {
+    m_statusLabel->setText(tr("Could not start ComfyUI from %1").arg(program));
+    m_serverProcess->deleteLater();
+    m_serverProcess = nullptr;
+    return;
+  }
+
+  m_serverWaitMs = 0;
+  m_startServerButton->setEnabled(false);
+  m_statusLabel->setText(tr("Starting ComfyUI..."));
+  m_serverWaitTimer->start();
 }
 
 //-----------------------------------------------------------------------------
 
 void AIAssistController::reloadTemplates() {
   QStringList rejected;
-  m_templates = GraphTemplate::scanFolder(templatesFolder(), rejected);
+  seedUserGraphsFolder();
+  m_templates = GraphTemplate::scanFolder(userGraphsFolder(), rejected);
 
   m_templateCombo->clear();
   for (const GraphTemplate &tpl : m_templates)
@@ -386,6 +804,11 @@ void AIAssistController::onTemplateChanged(int index) {
     m_liveCheck->setChecked(false);
 
   QStringList notes;
+  // So aparece quando ha problema. Com o servidor de pe a nota e exatamente a
+  // de antes desta task - e o que mantem I4 sem depender de disciplina: nao ha
+  // texto novo para conferir no caso normal, porque nao existe.
+  if (!m_serverAlive)
+    notes << tr("ComfyUI is not answering at %1.").arg(m_client->baseUrl());
   if (!tpl.consumesReference())
     notes << tr("This graph ignores the drawing (text only).");
   else if (!m_useReferenceCheck->isChecked())

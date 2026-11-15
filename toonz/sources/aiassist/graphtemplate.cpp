@@ -42,6 +42,17 @@ bool GraphTemplate::index(QString &errorOut) {
 
 //-----------------------------------------------------------------------------
 
+GraphTemplate GraphTemplate::fromGraph(const QJsonObject &graph,
+                                       const QString &name, QString &errorOut) {
+  GraphTemplate t;
+  t.m_graph = graph;
+  t.m_name  = name;
+  if (!t.index(errorOut)) return GraphTemplate();
+  return t;
+}
+
+//-----------------------------------------------------------------------------
+
 bool GraphTemplate::loadFromFile(const QString &path, GraphTemplate &out,
                                  QString &errorOut) {
   QFile f(path);

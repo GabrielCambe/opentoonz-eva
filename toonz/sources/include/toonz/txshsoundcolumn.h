@@ -160,6 +160,19 @@ class DVAPI TXshSoundColumn final : public QObject, public TXshCellColumn {
 
   QTimer m_timer;
 
+  //! Storage backing \b getCell. A sound column has no stored cells -- they are
+  //! derived from the column levels on demand -- but the inherited signature
+  //! hands back a reference, so the result has to live somewhere. A small ring
+  //! is used rather than one slot because callers routinely compare two
+  //! results of the same column, as in getCell(r) == getCell(r + 1); with a
+  //! single slot the second call would overwrite the first and every such
+  //! comparison would report equal. Previously each call heap-allocated a cell
+  //! and never freed it, which kept those comparisons working by leaking about
+  //! 48 bytes per call -- measured at 86 MB over 15 minutes of ordinary use.
+  enum { CELL_RING_SIZE = 8 };
+  mutable TXshCell m_cellRing[CELL_RING_SIZE];
+  mutable int m_cellRingPos;
+
 public:
   TXshSoundColumn();
   ~TXshSoundColumn();

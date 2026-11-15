@@ -1327,6 +1327,7 @@ QMenuBar *StackedMenuBar::createFullMenuBar() {
   addMenuItem(xsheetMenu, MI_RemoveGlobalKeyframe);
   xsheetMenu->addSeparator();
   addMenuItem(xsheetMenu, MI_LipSyncPopup);
+  addMenuItem(xsheetMenu, MI_TranscribeSoundColumn);
   xsheetMenu->addSeparator();
   addMenuItem(xsheetMenu, MI_RemoveEmptyColumns);
   xsheetMenu->addSeparator();

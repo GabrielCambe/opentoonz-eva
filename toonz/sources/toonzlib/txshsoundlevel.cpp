@@ -5,10 +5,14 @@
 #include "toonz/toonzscene.h"
 #include "toonz/sceneproperties.h"
 #include "toonz/txshleveltypes.h"
+#include "toonz/preferences.h"
 
 #include "tstream.h"
 #include "toutputproperties.h"
 #include "tconvert.h"
+
+#define PROF_MODULE "toonzlib"
+#include "toonzprofiling.h"
 
 //-----------------------------------------------------------------------------
 
@@ -146,6 +150,7 @@ void TXshSoundLevel::saveData(TOStream &os) {
 //-----------------------------------------------------------------------------
 
 void TXshSoundLevel::computeValuesFor(const Orientation *o) {
+  TPROF_SCOPE(sp_t, "computeValuesFor");
   int frameHeight = o->dimension(PredefinedDimension::FRAME);  // time axis
   int index       = o->dimension(PredefinedDimension::INDEX);
   std::map<int, DoublePair> &values = m_values[index];
@@ -177,9 +182,12 @@ void TXshSoundLevel::computeValuesFor(const Orientation *o) {
 
   if (absMaxPressure <= 0) return;
 
-  // Adjusting using a fixed scaleFactor
-  int desiredAmplitude = o->dimension(PredefinedDimension::SOUND_AMPLITUDE);
+  // Adjusting using a fixed scaleFactor, scaled by the user preference
+  double desiredAmplitude =
+      o->dimension(PredefinedDimension::SOUND_AMPLITUDE) *
+      Preferences::instance()->getSoundColumnWaveformAmplitude() / 100.0;
   // results will be in range -desiredAmplitude .. +desiredAmplitude
+  // (the drawing code clips them to the sound track rect)
   double weightA = desiredAmplitude / absMaxPressure;
 
   long i = 0, j;
@@ -207,6 +215,19 @@ void TXshSoundLevel::computeValuesFor(const Orientation *o) {
 
     ++i;
     p += frameHeight;
+  }
+
+  sp_t.setUnits((uint64_t)values.size());
+  {
+    // One std::map node is roughly 3 pointers + colour + key + DoublePair,
+    // plus the allocator header. Records what a std::vector would replace.
+    const long long kNodeBytes = 64;
+    char key[96];
+    snprintf(key, sizeof(key), "values[%d].entries  (frameHeight=%d)", index,
+             frameHeight);
+    TPROF_GAUGE(key, values.size());
+    snprintf(key, sizeof(key), "values[%d].approx_KB", index);
+    TPROF_GAUGE(key, (long long)values.size() * kNodeBytes / 1024);
   }
 }
 

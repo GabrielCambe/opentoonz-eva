@@ -44,6 +44,9 @@
 #include <vector>
 #include <cmath>  // for std::round
 
+#define PROF_MODULE "toonzlib"
+#include "toonzprofiling.h"
+
 using namespace std;
 
 DEFINE_CLASS_CODE(TXsheet, 18)
@@ -1151,6 +1154,7 @@ void TXsheet::exposeLevel(int row, int col, TXshLevel *xl,
 //-----------------------------------------------------------------------------
 
 void TXsheet::updateFrameCount() {
+  TPROF_TIME("xsheet.updateFrameCount");
   m_imp->m_frameCount = 0;
   for (int i = 0; i < m_imp->m_columnSet.getColumnCount(); ++i) {
     TXshColumnP cc = m_imp->m_columnSet.getColumn(i);

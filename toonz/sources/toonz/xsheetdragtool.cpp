@@ -2010,8 +2010,11 @@ public:
 
   void onCellChange(int row, int col) {
     assert(m_startRow >= 0);
-    getViewer()->setScrubHighlight(row, m_startRow, col);
-    getViewer()->updateCells();
+    // Fires on every mouse move of the drag, so it repaints only the rows the
+    // highlight actually covers. onClick above still does a full updateCells:
+    // it clears the column selection, which changes the tint of cells outside
+    // the highlight, and it only happens once per scrub.
+    getViewer()->updateScrubHighlight(row, m_startRow, col);
   }
 
   void onRelease(const CellPosition &pos) override {

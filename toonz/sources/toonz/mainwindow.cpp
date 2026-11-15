@@ -2500,6 +2500,9 @@ void MainWindow::defineActions() {
   createMenuXsheetAction(MI_AutoLipSyncPopup,
                          QT_TR_NOOP("&Apply Auto Lip Sync to Column"),
                          "Ctrl+Alt+L", "dialogue");
+  createMenuXsheetAction(MI_TranscribeSoundColumn,
+                         QT_TR_NOOP("&Transcribe Sound Column to Note Level"),
+                         "", "dialogue");
 
   createMenuXsheetAction(MI_ToggleTaggedFrame,
                          QT_TR_NOOP("Toggle Navigation Tag"), "",

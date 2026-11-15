@@ -205,6 +205,162 @@ void ComfyClient::onImageFinished() {
 
 //-----------------------------------------------------------------------------
 
+void ComfyClient::checkAlive() {
+  // /system_stats e nao /prompt, apesar de /prompt ser mais barato (medido:
+  // 1 ms e 37 B contra 25 ms e 598 B). A diferenca que importa nao e o custo, e
+  // o que a resposta prova: /system_stats traz system.comfyui_version, entao
+  // distingue "o ComfyUI esta nesta porta" de "alguma coisa atende nesta
+  // porta". Sem essa distincao, um servidor qualquer ocupando a 8188 faria o
+  // painel desistir de subir o ComfyUI e depois falhar ao gerar, sem explicar
+  // por que. 25 ms e imperceptivel numa checagem que roda ao abrir o painel.
+  //
+  // GET, nunca POST: POST /prompt submete trabalho. Aqui so se pergunta.
+  QNetworkRequest req(QUrl(m_baseUrl + QStringLiteral("/system_stats")));
+  QNetworkReply *reply = m_nam->get(req);
+  connect(reply, &QNetworkReply::finished, this, &ComfyClient::onAliveFinished);
+}
+
+//-----------------------------------------------------------------------------
+
+void ComfyClient::onAliveFinished() {
+  QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
+  if (!reply) return;
+  reply->deleteLater();
+
+  if (reply->error() != QNetworkReply::NoError) {
+    emit alive(false, QString());
+    return;
+  }
+
+  // Responder 200 nao basta: qualquer servidor responde alguma coisa. O que
+  // qualifica e o campo de versao estar no lugar esperado.
+  const QJsonObject obj = QJsonDocument::fromJson(reply->readAll()).object();
+  const QString version = obj.value(QStringLiteral("system"))
+                              .toObject()
+                              .value(QStringLiteral("comfyui_version"))
+                              .toString();
+  emit alive(!version.isEmpty(), version);
+}
+
+//-----------------------------------------------------------------------------
+
+void ComfyClient::fetchObjectInfo() {
+  // Ja em maos: responde sem ir a rede. Sao ~200 KB por consulta, e a ida e
+  // volta de grafo precisa disso toda vez que converte.
+  if (!m_objectInfo.isEmpty()) {
+    emit objectInfoReady(true, QString());
+    return;
+  }
+  QNetworkRequest req(QUrl(m_baseUrl + QStringLiteral("/object_info")));
+  QNetworkReply *reply = m_nam->get(req);
+  connect(reply, &QNetworkReply::finished, this,
+          &ComfyClient::onObjectInfoFinished);
+}
+
+//-----------------------------------------------------------------------------
+
+void ComfyClient::onObjectInfoFinished() {
+  QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
+  if (!reply) return;
+  reply->deleteLater();
+  if (reply->error() != QNetworkReply::NoError) {
+    emit objectInfoReady(false, reply->errorString());
+    return;
+  }
+  m_objectInfo = QJsonDocument::fromJson(reply->readAll()).object();
+  if (m_objectInfo.isEmpty()) {
+    emit objectInfoReady(false, tr("ComfyUI returned no node definitions."));
+    return;
+  }
+  emit objectInfoReady(true, QString());
+}
+
+//-----------------------------------------------------------------------------
+
+//! O caminho vai codificado: a API espera "workflows%2F<nome>" como UM
+//! segmento, nao dois. Mandar a barra crua faz o servidor procurar outra rota.
+static QString workflowPath(const QString &name) {
+  return QStringLiteral("/userdata/workflows%2F") + name;
+}
+
+void ComfyClient::storeWorkflow(const QString &name, const QJsonObject &graph) {
+  // overwrite=true nao e opcional. Sem o parametro esta versao do ComfyUI
+  // levanta KeyError: 'overwrite' e devolve 500 - erro que parece rejeicao do
+  // conteudo e nao e. Ver app/user_manager.py:215.
+  QNetworkRequest req(
+      QUrl(m_baseUrl + workflowPath(name) + QStringLiteral("?overwrite=true")));
+  req.setHeader(QNetworkRequest::ContentTypeHeader,
+                QStringLiteral("application/json"));
+  QNetworkReply *reply =
+      m_nam->post(req, QJsonDocument(graph).toJson(QJsonDocument::Compact));
+  connect(reply, &QNetworkReply::finished, this,
+          &ComfyClient::onStoreWorkflowFinished);
+}
+
+//-----------------------------------------------------------------------------
+
+void ComfyClient::onStoreWorkflowFinished() {
+  QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
+  if (!reply) return;
+  reply->deleteLater();
+  const bool ok = reply->error() == QNetworkReply::NoError;
+  emit workflowStored(ok, ok ? QString() : reply->errorString());
+}
+
+//-----------------------------------------------------------------------------
+
+void ComfyClient::fetchWorkflow(const QString &name) {
+  QNetworkRequest req(QUrl(m_baseUrl + workflowPath(name)));
+  QNetworkReply *reply = m_nam->get(req);
+  connect(reply, &QNetworkReply::finished, this,
+          &ComfyClient::onFetchWorkflowFinished);
+}
+
+//-----------------------------------------------------------------------------
+
+void ComfyClient::onFetchWorkflowFinished() {
+  QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
+  if (!reply) return;
+  reply->deleteLater();
+  if (reply->error() != QNetworkReply::NoError) {
+    emit workflowFetched(false, QJsonObject(), reply->errorString());
+    return;
+  }
+  const QJsonObject wf = QJsonDocument::fromJson(reply->readAll()).object();
+  if (wf.isEmpty()) {
+    emit workflowFetched(false, QJsonObject(),
+                         tr("ComfyUI returned an empty workflow."));
+    return;
+  }
+  emit workflowFetched(true, wf, QString());
+}
+
+//-----------------------------------------------------------------------------
+
+void ComfyClient::listWorkflows() {
+  QNetworkRequest req(QUrl(
+      m_baseUrl + QStringLiteral("/userdata?dir=workflows&full_info=true")));
+  QNetworkReply *reply = m_nam->get(req);
+  connect(reply, &QNetworkReply::finished, this,
+          &ComfyClient::onListWorkflowsFinished);
+}
+
+//-----------------------------------------------------------------------------
+
+void ComfyClient::onListWorkflowsFinished() {
+  QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
+  if (!reply) return;
+  reply->deleteLater();
+  if (reply->error() != QNetworkReply::NoError) {
+    emit workflowsListed(false, QJsonArray(), reply->errorString());
+    return;
+  }
+  emit workflowsListed(true, QJsonDocument::fromJson(reply->readAll()).array(),
+                       QString());
+}
+
+//-----------------------------------------------------------------------------
+
 void ComfyClient::interrupt() {
   if (!m_busy) return;
   QNetworkRequest req(QUrl(m_baseUrl + QStringLiteral("/interrupt")));

@@ -77,6 +77,9 @@
 // C++ includes
 #include <memory>
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 //=============================================================================
 namespace {
 //-----------------------------------------------------------------------------
@@ -129,6 +132,9 @@ bool pasteCellsWithoutUndo(const TCellData *cellData, int &r0, int &c0, int &r1,
 
 // Delete cells without undo
 void deleteCellsWithoutUndo(int &r0, int &c0, int &r1, int &c1, bool doShift) {
+  TPROF_SCOPE(sp_d, "edit.deleteCells");
+  sp_d.setUnits((uint64_t)std::max(0, r1 - r0 + 1) *
+                (uint64_t)std::max(0, c1 - c0 + 1));
   try {
     TXsheet *xsh = TApp::instance()->getCurrentXsheet()->getXsheet();
     int c;
@@ -166,6 +172,9 @@ void deleteCellsWithoutUndo(int &r0, int &c0, int &r1, int &c1, bool doShift) {
 
 // Cut cells without undo
 void cutCellsWithoutUndo(int &r0, int &c0, int &r1, int &c1) {
+  TPROF_SCOPE(sp_c, "edit.cutCells");
+  sp_c.setUnits((uint64_t)std::max(0, r1 - r0 + 1) *
+                (uint64_t)std::max(0, c1 - c0 + 1));
   TXsheet *xsh = TApp::instance()->getCurrentXsheet()->getXsheet();
   int c;
   for (c = c0; c <= c1; c++) {
@@ -1843,6 +1852,7 @@ void TCellSelection::doPaste() {
 //-----------------------------------------------------------------------------
 
 void TCellSelection::pasteCells() {
+  TPROF_TIME("command.pasteCells");
   int r0, c0, r1, c1;
   getSelectedCells(r0, c0, r1, c1);
   QClipboard *clipboard     = QApplication::clipboard();
@@ -2574,6 +2584,7 @@ void TCellSelection::deleteCells() {
 //-----------------------------------------------------------------------------
 
 void TCellSelection::deleteCells(bool withShift) {
+  TPROF_TIME("command.deleteCells");
   if (isEmpty()) return;
   int r0, c0, r1, c1;
   getSelectedCells(r0, c0, r1, c1);
@@ -2652,6 +2663,7 @@ void TCellSelection::cutCells() { cutCells(false); }
 //-----------------------------------------------------------------------------
 
 void TCellSelection::cutCells(bool withoutCopy) {
+  TPROF_TIME("command.cutCells");
   if (isEmpty()) return;
 
   std::unique_ptr<CutCellsUndo> undo(

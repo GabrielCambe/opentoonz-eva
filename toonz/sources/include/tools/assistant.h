@@ -270,7 +270,14 @@ public:
 
   const TAssistantPoint& getBasePoint() const;
 
+  //! lets the assistants of one image pick up what they need from each other,
+  //! call it before drawing them or asking them for guidelines
+  static void linkAssistants(const TMetaObjectListCW &objects);
+
 protected:
+  //! see linkAssistants, the list includes this assistant itself
+  virtual void onLink(const TMetaObjectListCW &objects) const {}
+
   TAssistantPoint& addPoint(
     const TStringId &name,
     TAssistantPoint::Type type,

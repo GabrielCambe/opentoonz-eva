@@ -8,6 +8,8 @@
 
 #include <QElapsedTimer>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QVector>
 #include <QWidget>
 
@@ -19,6 +21,7 @@ class QCheckBox;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
+class QProcess;
 class QTimer;
 
 //! Painel de geracao por IA.
@@ -31,6 +34,7 @@ class AIAssistController final : public QWidget {
 
 public:
   explicit AIAssistController(QWidget *parent = nullptr);
+  ~AIAssistController() override;
 
 private slots:
   void onGenerate();
@@ -39,6 +43,22 @@ private slots:
   void onImageReady(const QImage &image);
   void onFailed(const QString &message);
   void onStatus(const QString &message);
+  //! Resposta de ComfyClient::checkAlive(). Guarda o estado e reescreve a nota
+  //! de status.
+  void onServerAlive(bool isAlive, const QString &version);
+  //! Sobe o servidor, se ninguem estiver atendendo e o caminho estiver
+  //! configurado.
+  void onStartServer();
+  //! Manda o grafo corrente para o ComfyUI e abre o editor no navegador.
+  void onEditInComfyUI();
+  //! Traz de volta o grafo editado, converte, valida e adota.
+  void onReloadFromComfyUI();
+  void onWorkflowStored(bool ok, const QString &error);
+  void onObjectInfoReady(bool ok, const QString &error);
+  void onWorkflowFetched(bool ok, const QJsonObject &workflow,
+                         const QString &error);
+  void onWorkflowsListed(bool ok, const QJsonArray &entries,
+                         const QString &error);
 
 private:
   void reloadTemplates();
@@ -134,6 +154,26 @@ private:
   //! que m_submittedPrompt guarda o texto submetido.
   quint64 m_submittedDrawSerial = 0;
 
+  //! O processo do servidor QUANDO FOMOS NOS QUE O SUBIMOS, e nulo caso
+  //! contrario. Este ponteiro e a unica coisa que distingue "meu servidor" de
+  //! "servidor que ja estava de pe" - e portanto a unica base honesta para
+  //! decidir o que pode ser derrubado no fechamento. Ver I2 e SC4.
+  QProcess *m_serverProcess = nullptr;
+  //! Enquanto o servidor sobe, repergunta se ele ja responde. Subir o processo
+  //! e ele estar PRONTO sao coisas diferentes: o ComfyUI leva segundos
+  //! carregando modelo, e anunciar cedo demais faz o usuario clicar em Generate
+  //! e tomar erro de conexao logo depois de o painel dizer que subiu.
+  QTimer *m_serverWaitTimer = nullptr;
+  int m_serverWaitMs        = 0;
+
+  //! Estado do servidor na ultima checagem. Comeca em true de proposito: antes
+  //! da primeira resposta nao se sabe nada, e comecar em false faria o painel
+  //! acusar servidor fora do ar por uma fracao de segundo toda vez que abrisse.
+  //! Aviso errado que se corrige sozinho e pior que aviso nenhum - ensina o
+  //! usuario a ignorar o aviso.
+  bool m_serverAlive = true;
+  QString m_serverVersion;
+
   QTimer *m_spinTimer;
   QElapsedTimer m_elapsed;
   int m_spinFrame = 0;
@@ -141,6 +181,26 @@ private:
   //! porque o spinner reescreve o label a cada tique e precisa recompor o
   //! texto do zero, em vez de anexar em cima do que ja esta la.
   QString m_busyMessage;
+  QPushButton *m_startServerButton;
+  QPushButton *m_editGraphButton;
+  QPushButton *m_reloadGraphButton;
+  //! Nome do arquivo mandado ao ComfyUI na ultima ida. E por ele que a volta
+  //! sabe o que buscar, e o que impede recarregar um grafo que nunca foi
+  //! enviado.
+  QString m_editingWorkflow;
+  //! Nome do template, sem prefixo nem extensao. E o nome com que o grafo
+  //! editado volta a ser gravado na pasta do usuario.
+  QString m_editingName;
+  //! O que foi mandado ao editor. Comparar com o que volta detecta o caso em
+  //! que o usuario editou outro workflow e nao percebeu.
+  QJsonObject m_sentWorkflow;
+  //! true entre "Edit graph" e a chegada do /object_info. Distingue os dois
+  //! motivos de buscar object_info - mandar para o editor, ou trazer de volta -
+  //! porque os dois usam o mesmo sinal de resposta.
+  bool m_pendingEditSend = false;
+  //! Qual arquivo a volta acabou escolhendo. So serve para a mensagem dizer de
+  //! onde leu - quando ha dois candidatos, o usuario merece saber qual venceu.
+  QString m_fetchingWorkflow;
   QPushButton *m_generateButton;
   QPushButton *m_insertButton;
   QLabel *m_previewLabel;

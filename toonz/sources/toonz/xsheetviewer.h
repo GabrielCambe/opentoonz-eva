@@ -718,6 +718,12 @@ public:
   void resetScrubHighlight();
   void getScrubHeighlight(int &R0, int &R1);
   bool isScrubHighlighted(int row, int col);
+  //! Cell-area rect covering rows \b r0..r1 of column \b col, padded by a row
+  //! and a column on every side.
+  QRect scrubHighlightRect(int col, int r0, int r1) const;
+  //! Moves the scrub highlight and repaints only the affected rows, instead of
+  //! the whole visible cell area as \b updateCells does.
+  void updateScrubHighlight(int row, int startRow, int col);
 
   TXsheet *getXsheet() const;
   int getCurrentColumn() const;

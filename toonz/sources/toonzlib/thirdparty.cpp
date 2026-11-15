@@ -13,6 +13,7 @@
 #include <QTimer>
 #include <QRegularExpression>
 #include <QDir>
+#include <QFile>
 
 namespace ThirdParty {
 
@@ -29,6 +30,18 @@ void initialize() {
   if (!ThirdParty::checkRhubarb()) {
     QString path = ThirdParty::autodetectRhubarb();
     if (!path.isEmpty()) ThirdParty::setRhubarbDir(path);
+  }
+
+  // Auto detect Whisper
+  if (!ThirdParty::checkWhisper()) {
+    QString path = ThirdParty::autodetectWhisper();
+    if (!path.isEmpty()) ThirdParty::setWhisperDir(path);
+  }
+
+  // Auto detect ComfyUI
+  if (!ThirdParty::checkComfyUI()) {
+    QString path = ThirdParty::autodetectComfyUI();
+    if (!path.isEmpty()) ThirdParty::setComfyUIDir(path);
   }
 }
 
@@ -246,6 +259,96 @@ bool readFFmpegAudio(QProcess &process, QByteArray &rawData) {
 // Rhubarb interface
 //-----------------------------------------------------------------------------
 
+//=============================================================================
+// ComfyUI interface
+//-----------------------------------------------------------------------------
+
+#ifdef _WIN32
+#define COMFYUI_PYTHON "/python_embeded/python.exe"
+#else
+#define COMFYUI_PYTHON "/python_embeded/python"
+#endif
+#define COMFYUI_MAIN "/ComfyUI/main.py"
+
+//-----------------------------------------------------------------------------
+
+bool findComfyUI(QString dir) {
+  // Ao contrario do FFmpeg e do Rhubarb, aqui nao basta um executavel: o que
+  // sobe o servidor e o par interpretador + script. Uma pasta que tenha so um
+  // dos dois nao serve, e aceita-la faria a falha aparecer so na hora de subir.
+  if (dir.isEmpty()) return false;
+
+  // Relative path
+  if (dir.at(0) == '.') {
+    dir = QCoreApplication::applicationDirPath() + "/" + dir;
+  }
+
+  return TSystem::doesExistFileOrLevel(TFilePath(dir + COMFYUI_PYTHON)) &&
+         TSystem::doesExistFileOrLevel(TFilePath(dir + COMFYUI_MAIN));
+}
+
+//-----------------------------------------------------------------------------
+
+bool checkComfyUI() {
+  // Path in preferences
+  return findComfyUI(Preferences::instance()->getComfyUIPath());
+}
+
+//-----------------------------------------------------------------------------
+
+QString autodetectComfyUI() {
+  QString dir = Preferences::instance()->getComfyUIPath();
+  if (findComfyUI(dir)) return dir;
+
+  if (findComfyUI(".")) return ".";
+  if (findComfyUI("./ComfyUI")) return "./ComfyUI";
+
+#ifdef _WIN32
+  // O caminho da instalacao usada no desenvolvimento. Vale tentar porque o
+  // acerto poupa a configuracao inteira, e o erro nao custa nada: findComfyUI
+  // exige os dois arquivos, entao uma pasta parecida mas errada e recusada.
+  if (findComfyUI("C:/ProgramData/CreatorSpaceFramework/ComfyUI"))
+    return "C:/ProgramData/CreatorSpaceFramework/ComfyUI";
+#endif
+
+  return "";
+}
+
+//-----------------------------------------------------------------------------
+
+QString getComfyUIDir() {
+  return Preferences::instance()->getStringValue(comfyuiPath);
+}
+
+//-----------------------------------------------------------------------------
+
+void setComfyUIDir(const QString &dir) {
+  QString path = Preferences::instance()->getComfyUIPath();
+  if (path != dir) Preferences::instance()->setValue(comfyuiPath, dir);
+}
+
+//-----------------------------------------------------------------------------
+
+bool comfyUILaunchCommand(QString &programOut, QStringList &argumentsOut) {
+  QString dir = Preferences::instance()->getComfyUIPath();
+  if (!findComfyUI(dir)) return false;
+
+  if (dir.at(0) == '.')  // Relative path
+    dir = QCoreApplication::applicationDirPath() + "/" + dir;
+
+  programOut = dir + COMFYUI_PYTHON;
+  // -s isola o interpretador embarcado dos site-packages do usuario, que e como
+  // a propria distribuicao portatil do ComfyUI se inicia. Sem isso um Python de
+  // sistema instalado na maquina pode vazar para dentro do embarcado.
+  argumentsOut = QStringList() << "-s" << (dir + COMFYUI_MAIN)
+                               << "--windows-standalone-build";
+  return true;
+}
+
+//=============================================================================
+// Rhubarb interface
+//-----------------------------------------------------------------------------
+
 #ifdef _WIN32
 #define RHUBARB_EXE "/rhubarb.exe"
 #else
@@ -327,6 +430,111 @@ int getRhubarbTimeout() {
 void setRhubarbTimeout(int secs) {
   int timeout = Preferences ::instance()->getIntValue(rhubarbTimeout);
   if (secs != timeout) Preferences::instance()->setValue(rhubarbTimeout, secs);
+}
+
+//=============================================================================
+// Whisper interface
+//-----------------------------------------------------------------------------
+
+namespace {
+
+// whisper.cpp renamed its command line tool over time; newest name first.
+QString whisperExecutable(QString dir) {
+  static const char *names[] = {"whisper-cli", "whisper", "main"};
+
+  if (dir.isEmpty()) return "";
+
+  // Relative path
+  if (dir.at(0) == ".") {
+    dir = QCoreApplication::applicationDirPath() + "/" + dir;
+  }
+
+  for (const char *name : names) {
+#ifdef _WIN32
+    QString exe = dir + "/" + name + ".exe";
+#else
+    QString exe = dir + "/" + name;
+#endif
+    if (TSystem::doesExistFileOrLevel(TFilePath(exe))) return exe;
+  }
+  return "";
+}
+
+}  // namespace
+
+//-----------------------------------------------------------------------------
+
+bool findWhisper(QString dir) { return !whisperExecutable(dir).isEmpty(); }
+
+//-----------------------------------------------------------------------------
+
+bool checkWhisper() {
+  // Path in preferences
+  return findWhisper(Preferences::instance()->getWhisperPath());
+}
+
+//-----------------------------------------------------------------------------
+
+QString autodetectWhisper() {
+  QString dir = Preferences::instance()->getWhisperPath();
+  if (findWhisper(dir)) return dir;
+
+  if (findWhisper("./whisper")) return "./whisper";
+  if (findWhisper("./whisper/bin")) return "./whisper/bin";
+  if (findWhisper("./whisper.cpp")) return "./whisper.cpp";
+
+#ifndef _WIN32
+  if (QFile::exists("/usr/local/bin/whisper-cli")) return "/usr/local/bin";
+  if (QFile::exists("/usr/bin/whisper-cli")) return "/usr/bin";
+#endif
+
+  return "";
+}
+
+//-----------------------------------------------------------------------------
+
+void runWhisper(QProcess &process, const QStringList &arguments) {
+  process.start(whisperExecutable(Preferences::instance()->getWhisperPath()),
+                arguments);
+}
+
+//-----------------------------------------------------------------------------
+
+QString getWhisperDir() {
+  return Preferences::instance()->getStringValue(whisperPath);
+}
+
+//-----------------------------------------------------------------------------
+
+void setWhisperDir(const QString &dir) {
+  QString path = Preferences::instance()->getWhisperPath();
+  if (path != dir) Preferences::instance()->setValue(whisperPath, dir);
+}
+
+//-----------------------------------------------------------------------------
+
+QString getWhisperModel() {
+  return Preferences::instance()->getStringValue(whisperModelPath);
+}
+
+//-----------------------------------------------------------------------------
+
+void setWhisperModel(const QString &path) {
+  QString model = Preferences::instance()->getWhisperModelPath();
+  if (model != path) Preferences::instance()->setValue(whisperModelPath, path);
+}
+
+//-----------------------------------------------------------------------------
+
+int getWhisperTimeout() {
+  return Preferences::instance()->getIntValue(whisperTimeout);
+}
+
+//-----------------------------------------------------------------------------
+
+void setWhisperTimeout(int secs) {
+  int timeout = Preferences::instance()->getIntValue(whisperTimeout);
+  if (secs != timeout) Preferences::instance()->setValue(whisperTimeout, secs);
 }
 
 //-----------------------------------------------------------------------------

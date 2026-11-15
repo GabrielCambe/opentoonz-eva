@@ -24,6 +24,16 @@ public:
   static QVector<GraphTemplate> scanFolder(const QString &folder,
                                            QStringList &rejectedOut);
 
+  //! Constroi a partir de um grafo ja em memoria, validando os marcadores.
+  //! E o caminho de entrada dos grafos que voltam do editor: a validacao passa
+  //! pelo MESMO index() que os arquivos de fabrica, entao nao ha um segundo
+  //! criterio que possa divergir com o tempo.
+  static GraphTemplate fromGraph(const QJsonObject &graph, const QString &name,
+                                 QString &errorOut);
+
+  //! O grafo cru, como esta em disco. Usado para mandar ao editor do ComfyUI.
+  const QJsonObject &rawGraph() const { return m_graph; }
+
   bool isValid() const { return !m_nodeByTitle.isEmpty(); }
   QString name() const { return m_name; }
   QString path() const { return m_path; }

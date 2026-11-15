@@ -55,6 +55,9 @@
 #include "assert.h"
 #include "math.h"
 
+#define PROF_MODULE "toonzqt"
+#include "toonzprofiling.h"
+
 namespace {
 
 class SchematicZoomer final : public ImageUtils::ShortcutZoomer {
@@ -964,6 +967,7 @@ void SchematicViewer::setApplication(TApplication *app) {
 //------------------------------------------------------------------
 
 void SchematicViewer::updateSchematic() {
+  TPROF_TIME("slot.SchematicViewer.updateSchematic");
   m_stageScene->updateScene();
   m_fxScene->updateScene();
 }

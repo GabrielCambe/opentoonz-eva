@@ -11,6 +11,9 @@
 
 #include <mmsystem.h>
 
+#define PROF_MODULE "tnzcore"
+#include "toonzprofiling.h"
+
 //=========================================================
 
 namespace {
@@ -209,12 +212,25 @@ void WavehdrQueue::put(TSoundTrackP &subTrack) {
                               m_devImp->m_requestedDeviceId;
   if (m_devImp->m_wout &&
       (m_devImp->m_currentFormat != subTrack->getFormat() || deviceChanged)) {
+    // Format changed between plays: a 300 ms blocking sleep on the GUI thread.
+    TPROF_TIME("waveOut.reopenOnFormatChange");
     m_devImp->doCloseDevice();
     TSystem::sleep(300);
     m_devImp->doOpenDevice(subTrack->getFormat());
   }
 
   TThread::MutexLocker sl(&m_mutex);
+  // units = buffers still queued from earlier plays. Anything non-zero here
+  // means the new audio will start only after those finish -- a direct
+  // measure of "audio starts late".
+  TPROF_COUNT("waveOut.put", (uint64_t)m_queuedItems.size());
+  {
+    std::list<WAVEHDR *>::iterator it;
+    uint64_t pendingBytes = 0;
+    for (it = m_queuedItems.begin(); it != m_queuedItems.end(); ++it)
+      if (!((*it)->dwFlags & WHDR_DONE)) pendingBytes += (*it)->dwBufferLength;
+    TPROF_COUNT("waveOut.put.pendingBytes", pendingBytes);
+  }
   if (!m_devImp->m_scrubbing) {
     WAVEHDR *whdr2 = 0;
 
@@ -529,6 +545,7 @@ TSoundOutputDeviceImp::~TSoundOutputDeviceImp() { delete m_whdrQueue; }
 //----------------------------------------------------------------------------
 
 bool TSoundOutputDeviceImp::doOpenDevice(const TSoundTrackFormat &format) {
+  TPROF_TIME("waveOut.doOpenDevice");
   WAVEFORMATEX wf;
   wf.wFormatTag      = format.m_sampleType & TSound::WMASK;
   wf.nChannels       = format.m_channelCount;

@@ -30,6 +30,8 @@
 
 // Qt includes
 #include <QPainter>
+#include <QPixmap>
+#include <QIcon>
 #include <QVBoxLayout>
 #include <QMouseEvent>
 #include <QAction>
@@ -93,6 +95,27 @@ ToolOptionCheckbox::ToolOptionCheckbox(TTool *tool, TBoolProperty *property,
     , ToolOptionControl(tool, property->getName(), toolHandle)
     , m_property(property) {
   setText(property->getQStringName());
+  QStringList indicatorColors = property->getIndicatorColors();
+  if (!indicatorColors.isEmpty()) {
+    // dots with a darker rim, so they read on light and dark themes alike
+    const int size = 10;
+    int count      = indicatorColors.size();
+    int ratio      = getDevicePixelRatio(this);
+    QPixmap pixmap(size * count * ratio, size * ratio);
+    pixmap.setDevicePixelRatio(ratio);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    for (int i = 0; i < count; ++i) {
+      QColor color(indicatorColors[i]);
+      painter.setPen(QPen(color.darker(160), 1));
+      painter.setBrush(color);
+      painter.drawEllipse(QRectF(i * size + 1.5, 1.5, size - 3, size - 3));
+    }
+    painter.end();
+    setIcon(QIcon(pixmap));
+    setIconSize(QSize(size * count, size));
+  }
   m_property->addListener(this);
   updateStatus();
   // synchronize the state with the same widgets in other tool option bars

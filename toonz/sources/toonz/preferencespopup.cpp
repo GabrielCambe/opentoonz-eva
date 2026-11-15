@@ -21,6 +21,7 @@
 #include "toonzqt/doublefield.h"
 #include "toonzqt/dvdialog.h"
 #include "toonzqt/filefield.h"
+#include "toonzqt/lineedit.h"
 #include "toonzqt/lutcalibrator.h"
 
 // TnzLib includes
@@ -29,6 +30,8 @@
 #include "toonz/txshlevelhandle.h"
 #include "toonz/txshleveltypes.h"
 #include "toonz/toonzscene.h"
+#include "toonz/levelset.h"
+#include "toonz/txshsoundlevel.h"
 #include "toonz/tcamera.h"
 #include "toonz/levelproperties.h"
 #include "toonz/tonionskinmaskhandle.h"
@@ -766,6 +769,24 @@ void PreferencesPopup::onShowXsheetBreadcrumbsClicked() {
 
 //-----------------------------------------------------------------------------
 
+void PreferencesPopup::onSoundColumnWaveformAmplitudeChanged() {
+  // the waveform is precomputed and cached per level, so every loaded sound
+  // level has to be recomputed before the xsheet is repainted
+  ToonzScene *scene = TApp::instance()->getCurrentScene()->getScene();
+  if (scene) {
+    TLevelSet *levelSet = scene->getLevelSet();
+    for (int i = 0; i < levelSet->getLevelCount(); i++) {
+      TXshLevel *level = levelSet->getLevel(i);
+      if (!level) continue;
+      TXshSoundLevel *soundLevel = level->getSoundLevel();
+      if (soundLevel) soundLevel->computeValues();
+    }
+  }
+  TApp::instance()->getCurrentXsheet()->notifyXsheetChanged();
+}
+
+//-----------------------------------------------------------------------------
+
 void PreferencesPopup::onModifyExpressionOnMovingReferencesChanged() {
   TApp::instance()->getCurrentScene()->notifyPreferenceChanged(
       "modifyExpressionOnMovingReferences");
@@ -1080,9 +1101,20 @@ QWidget* PreferencesPopup::createUI(PreferencesItemId id,
       connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
               &PreferencesPopup::onChange);
       widget = combo;
+    } else if (id == comfyuiUrl) {  // create plain LineEdit
+      // Sem este caso a URL cairia no FileField abaixo e ganharia um botao de
+      // procurar arquivo, que nao tem sentido para um endereco de servidor.
+      DVGui::LineEdit* edit = new DVGui::LineEdit(item.value.toString(), this);
+      connect(edit, &QLineEdit::editingFinished, this,
+              &PreferencesPopup::onChange);
+      widget = edit;
     } else {  // create FileField
       DVGui::FileField* field =
           new DVGui::FileField(this, item.value.toString());
+      if (id == whisperModelPath) {  // a model file, not a folder
+        field->setFileMode(QFileDialog::ExistingFile);
+        field->setFilters(QStringList() << "bin");
+      }
       connect(field, &FileField::pathChanged, this,
               &PreferencesPopup::onChange);
       widget = field;
@@ -1318,6 +1350,8 @@ QString PreferencesPopup::getUIString(PreferencesItemId id) {
       {resetUndoOnSavingLevel, tr("Clear Undo History when Saving Levels")},
 
       // Import / Export
+      {comfyuiPath, tr("ComfyUI Folder:")},
+      {comfyuiUrl, tr("ComfyUI Server URL:")},
       {ffmpegPath, tr("FFmpeg Path:")},
       {ffmpegTimeout, tr("FFmpeg Timeout:")},
       {fastRenderPath, tr("Fast Render Path:")},
@@ -1327,6 +1361,9 @@ QString PreferencesPopup::getUIString(PreferencesItemId id) {
        tr("Use QuickTime to decode/code .mov and .3gp (If Installed)")},
       {rhubarbPath, tr("Rhubarb Path:")},
       {rhubarbTimeout, tr("Rhubarb Timeout:")},
+      {whisperPath, tr("Whisper Path:")},
+      {whisperModelPath, tr("Whisper Model File:")},
+      {whisperTimeout, tr("Whisper Timeout:")},
 
       // Drawing
       {DefRasterFormat, tr("Default Raster / Scan Level Format:")},
@@ -1418,6 +1455,8 @@ QString PreferencesPopup::getUIString(PreferencesItemId id) {
       {showFrameNumberWithLetters,
        tr("Show \"ABC\" Appendix to the Frame Number in Xsheet Cell")},
       {linkColumnNameWithLevel, tr("Link Column Name with Level")},
+      {soundColumnWaveformAmplitude,
+       tr("Sound Column Waveform Amplitude (%):")},
 
       // Animation
       {keyframeType, tr("Default Interpolation:")},
@@ -1639,8 +1678,9 @@ PreferencesPopup::PreferencesPopup()
              << tr("Audio") << tr("Load/Import") << tr("Saving")
              << tr("Decoder/Encoder") << tr("Drawing") << tr("Tools")
              << tr("Xsheet") << tr("Onion Skin") << tr("Animation")
-             << tr("Auto Lip-Sync") << tr("Colors") << tr("Vector Visualize")
-             << tr("Version Control") << tr("Touch/Tablet Settings");
+             << tr("Auto Lip-Sync") << tr("AI Assist") << tr("Colors")
+             << tr("Vector Visualize") << tr("Version Control")
+             << tr("Touch/Tablet Settings");
 #ifdef _WIN32
   categories << tr("Addons");
 #endif
@@ -1663,6 +1703,7 @@ PreferencesPopup::PreferencesPopup()
   stackedWidget->addWidget(createOnionSkinPage());
   stackedWidget->addWidget(createAnimationPage());
   stackedWidget->addWidget(createAutoLipSyncPage());
+  stackedWidget->addWidget(createAIAssistPage());
   stackedWidget->addWidget(createColorsPage());
   stackedWidget->addWidget(createVisualizationPage());
   stackedWidget->addWidget(createVersionControlPage());
@@ -2064,6 +2105,39 @@ QWidget* PreferencesPopup::createCodecPage() {
 
 //-----------------------------------------------------------------------------
 
+QWidget* PreferencesPopup::createAIAssistPage() {
+  auto putLabel = [&](const QString& labelStr, QGridLayout* lay) {
+    lay->addWidget(new QLabel(labelStr, this), lay->rowCount(), 0, 1, 3,
+                   Qt::AlignLeft | Qt::AlignVCenter);
+  };
+
+  QWidget* widget  = new QWidget(this);
+  QGridLayout* lay = new QGridLayout();
+  setupLayout(lay);
+
+  putLabel(tr("OpenToonz can use ComfyUI to generate images in the AI Assist "
+              "panel.\n") +
+               tr("ComfyUI is not bundled with OpenToonz.\n") +
+               tr("Please provide the folder where ComfyUI is installed on "
+                  "your computer - the one containing python_embeded and "
+                  "ComfyUI/main.py."),
+           lay);
+
+  insertUI(comfyuiPath, lay);
+
+  putLabel(tr("Address of the ComfyUI server. Leave the default unless you run "
+              "it on another port."),
+           lay);
+  insertUI(comfyuiUrl, lay);
+
+  lay->setRowStretch(lay->rowCount(), 1);
+  insertFootNote(lay);
+  widget->setLayout(lay);
+  return widget;
+}
+
+//-----------------------------------------------------------------------------
+
 QWidget* PreferencesPopup::createAutoLipSyncPage() {
   auto putLabel = [&](const QString& labelStr, QGridLayout* lay) {
     lay->addWidget(new QLabel(labelStr, this), lay->rowCount(), 0, 1, 3,
@@ -2086,6 +2160,21 @@ QWidget* PreferencesPopup::createAutoLipSyncPage() {
               "the audio:"),
            lay);
   insertUI(rhubarbTimeout, lay);
+
+  putLabel("", lay);
+  putLabel(tr("OpenToonz can use whisper.cpp to transcribe sound columns into "
+              "note levels.\n") +
+               tr("Whisper is not bundled with OpenToonz.\n") +
+               tr("Please provide the folder containing whisper-cli and the "
+                  "model file (ggml .bin) to use."),
+           lay);
+  insertUI(whisperPath, lay);
+  insertUI(whisperModelPath, lay);
+
+  putLabel(tr("Number of seconds to wait for Whisper to complete processing "
+              "the audio:"),
+           lay);
+  insertUI(whisperTimeout, lay);
 
   lay->setRowStretch(lay->rowCount(), 1);
   insertFootNote(lay);
@@ -2256,6 +2345,7 @@ QWidget* PreferencesPopup::createXsheetPage() {
     insertUI(highlightLineEverySecond, xshCellAreaLay);
     insertUI(currentTimelineEnabled, xshCellAreaLay);
     insertUI(showFrameNumberWithLetters, xshCellAreaLay);
+    insertUI(soundColumnWaveformAmplitude, xshCellAreaLay);
   }
 
   QGridLayout* showKeyLay =
@@ -2280,6 +2370,9 @@ QWidget* PreferencesPopup::createXsheetPage() {
 
   m_onEditedFuncMap.insert(showKeyframesOnXsheetCellArea,
                            &PreferencesPopup::onShowKeyframesOnCellAreaChanged);
+  m_onEditedFuncMap.insert(
+      soundColumnWaveformAmplitude,
+      &PreferencesPopup::onSoundColumnWaveformAmplitudeChanged);
   m_onEditedFuncMap.insert(showXsheetCameraColumn,
                            &PreferencesPopup::onShowKeyframesOnCellAreaChanged);
   m_onEditedFuncMap.insert(
@@ -2768,6 +2861,10 @@ void PreferencesPopup::onChange() {
     m_pref->setValue(id, field->getValue());
   else if (FileField* field = dynamic_cast<FileField*>(senderWidget))
     m_pref->setValue(id, field->getPath());
+  else if (DVGui::LineEdit* edit = dynamic_cast<DVGui::LineEdit*>(senderWidget))
+    // Precisa ficar depois de IntLineEdit e DoubleValueLineEdit, que herdam
+    // desta classe: antes deles, este ramo capturaria todos os campos numericos.
+    m_pref->setValue(id, edit->text());
   else if (SizeField* field = dynamic_cast<SizeField*>(senderWidget))
     m_pref->setValue(id, field->getValue());
   else if (QGroupBox* groupBox = dynamic_cast<QGroupBox*>(senderWidget))

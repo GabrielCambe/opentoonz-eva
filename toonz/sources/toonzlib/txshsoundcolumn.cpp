@@ -13,10 +13,14 @@
 #include "tconvert.h"
 #include "toonz/preferences.h"
 
+#include <cstdlib>
 #include <cmath>
 #include <algorithm>
 #include <QAudioFormat>
 #include <QAudioDeviceInfo>
+
+#define PROF_MODULE "toonzlib"
+#include "toonzprofiling.h"
 
 //=============================================================================
 
@@ -266,7 +270,8 @@ TXshSoundColumn::TXshSoundColumn()
     : m_player(0)
     , m_volume(0.4)
     , m_currentPlaySoundTrack(0)
-    , m_isOldVersion(false) {
+    , m_isOldVersion(false)
+    , m_cellRingPos(0) {
   m_timer.setInterval(500);
   m_timer.setSingleShot(true);
   m_timer.stop();
@@ -435,14 +440,15 @@ const TXshCell &TXshSoundColumn::getCell(int row) const {
 
   if (!l) return emptyCell;
   TXshSoundLevel *soundLevel = l->getSoundLevel();
-  TXshCell *cell = new TXshCell(soundLevel, TFrameId(row - l->getStartFrame()));
-  // The new cell adds a reference to the TXshSoundLevel;
-  // since the cells of the TXshSoundColumn are not persistent structures
-  // but are dynamic structures (they are recreated every time) I have to take
-  // care of making the release otherwise the TXshSoundLevel is never thrown
-  // away.
-  soundLevel->release();
-  return *cell;
+  TPROF_COUNT("sound.getCell", 0);
+  // Hand back the next ring slot. Assigning through TXshCell's TXshLevelP takes
+  // its own reference to the level and drops the one the slot held before, so
+  // unlike the old heap-allocated cell this needs no manual release() to keep
+  // the level from being retained forever.
+  m_cellRingPos  = (m_cellRingPos + 1) % CELL_RING_SIZE;
+  TXshCell &slot = m_cellRing[m_cellRingPos];
+  slot           = TXshCell(soundLevel, TFrameId(row - l->getStartFrame()));
+  return slot;
 }
 
 //-----------------------------------------------------------------------------
@@ -602,6 +608,8 @@ bool TXshSoundColumn::setCell(int row, const TXshCell &cell,
 //-----------------------------------------------------------------------------
 
 bool TXshSoundColumn::setCells(int row, int rowCount, const TXshCell cells[]) {
+  TPROF_SCOPE(sp_t, "sound.setCells");
+  sp_t.setUnits((uint64_t)(rowCount > 0 ? rowCount : 0));
   assert(row >= 0);
   // le celle da settare sono [ra, rb]
   int ra = row;
@@ -964,6 +972,8 @@ bool TXshSoundColumn::isPlaying() const {
 void TXshSoundColumn::insertColumnLevel(ColumnLevel *columnLevel, int index) {
   if (index == -1) index = m_levels.size();
   m_levels.insert(index, columnLevel);
+  // units = list size handed to std::sort, once per insert
+  TPROF_COUNT("insertColumnLevel", (uint64_t)m_levels.size());
   std::sort(m_levels.begin(), m_levels.end(), lessThan);
 }
 
@@ -987,8 +997,13 @@ ColumnLevel *TXshSoundColumn::getColumnLevelByFrame(int frame) const {
     int startFrame             = l->getStartFrame() + l->getStartOffset();
     int frameCount =
         soundLevel->getFrameCount() - l->getStartOffset() - l->getEndOffset();
-    if (startFrame <= frame && startFrame + frameCount > frame) return l;
+    if (startFrame <= frame && startFrame + frameCount > frame) {
+      // units = how deep the linear scan went before hitting
+      TPROF_COUNT("getColumnLevelByFrame", (uint64_t)i + 1);
+      return l;
+    }
   }
+  TPROF_COUNT("getColumnLevelByFrame", (uint64_t)levelCount);
   return 0;
 }
 
@@ -1014,12 +1029,23 @@ void TXshSoundColumn::clear() {
     delete s;
   }
   m_levels.clear();
+  // Release the levels the getCell ring still points at, so emptying the column
+  // really does drop its last references to them.
+  for (int i = 0; i < CELL_RING_SIZE; i++) m_cellRing[i] = TXshCell();
+  m_cellRingPos = 0;
 }
 //-----------------------------------------------------------------------------
 
 void TXshSoundColumn::onTimerOut() {
 #ifdef _WIN32
-  if (m_player && m_player->isAllQueuedItemsPlayed()) stop();
+  if (m_player && m_player->isAllQueuedItemsPlayed()) {
+    TPROF_COUNT("soundColumn.timerOut.stopped", 1);
+    stop();
+  } else {
+    // Audio from the last play is still in the device queue 500 ms later; the
+    // device stays open and the next play will queue behind it.
+    TPROF_COUNT("soundColumn.timerOut.stillPlaying", 1);
+  }
 #endif
 }
 
@@ -1045,6 +1071,7 @@ void TXshSoundColumn::scrub(int fromFrame, int toFrame) {
 TSoundTrackP TXshSoundColumn::getOverallSoundTrack(int fromFrame, int toFrame,
                                                    double fps,
                                                    TSoundTrackFormat format) {
+  TPROF_SCOPE(sp_t, "getOverallSoundTrack");
   int levelsCount = m_levels.size();
 
   if (levelsCount == 0) return 0;
@@ -1150,6 +1177,10 @@ TSoundTrackP TXshSoundColumn::getOverallSoundTrack(int fromFrame, int toFrame,
   TINT32 lsamp = (TINT32)dsamp;
   if ((double)lsamp < dsamp - TConsts::epsilon) lsamp++;
 
+  // How many samples the caller actually wanted. Compare against the
+  // TSop_convert units below to see how much gets converted needlessly.
+  sp_t.setUnits((uint64_t)(lsamp > 0 ? lsamp : 0));
+
   TSoundTrackP overallSoundTrack;
 
   try {
@@ -1180,7 +1211,26 @@ TSoundTrackP TXshSoundColumn::getOverallSoundTrack(int fromFrame, int toFrame,
     // (pay attention to convert it before)
     TSoundTrackP s = soundLevel->getSoundTrack();
     if (!s) continue;
-    TSoundTrackP soundTrack = TSop::convert(s, format);
+    // From here on the track is only read: extract() shares the buffer instead
+    // of mutating it, and copy() writes into overallSoundTrack. So when the
+    // level is already in the target format the conversion is a pure copy of
+    // the whole file, repeated on every call -- use the level's track instead.
+    // The target format is derived from the levels themselves just above, so
+    // this is the common case rather than a lucky one.
+    // TOONZ_SOUND_ALWAYS_CONVERT=1 restores the unconditional conversion, so
+    // the skip can be A/B tested against the old behaviour without a rebuild.
+    static const bool alwaysConvert = [] {
+      const char *v = std::getenv("TOONZ_SOUND_ALWAYS_CONVERT");
+      return v && *v && *v != '0';
+    }();
+    TSoundTrackP soundTrack = (!alwaysConvert && format == s->getFormat())
+                                  ? s
+                                  : TSop::convert(s, format);
+    TPROF_COUNT(alwaysConvert ? "overall.convert.forced"
+                              : (format == s->getFormat()
+                                     ? "overall.convert.skipped"
+                                     : "overall.convert.needed"),
+                1);
 
     int s0delta = 0;
     if (fromFrame > levelStartFrame) s0delta = fromFrame - levelStartFrame;

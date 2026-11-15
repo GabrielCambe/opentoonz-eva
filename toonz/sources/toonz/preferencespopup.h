@@ -109,6 +109,7 @@ private:
   QWidget* createSavingPage();
   QWidget* createCodecPage();
   QWidget* createAutoLipSyncPage();
+  QWidget* createAIAssistPage();
   QWidget* createDrawingPage();
   QWidget* createToolsPage();
   QWidget* createXsheetPage();
@@ -145,6 +146,7 @@ private:
   void onShowXSheetToolbarClicked();
   void onUnifyColumnVisibilityTogglesChanged();
   void onShowXsheetBreadcrumbsClicked();
+  void onSoundColumnWaveformAmplitudeChanged();
   // Animation
   void onModifyExpressionOnMovingReferencesChanged();
   // Preview
