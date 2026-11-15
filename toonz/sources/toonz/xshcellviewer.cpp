@@ -1354,8 +1354,7 @@ void CellArea::drawCells(QPainter &p, const QRect toBeUpdated) {
   c0 = visible.from().layer();
   c1 = visible.to().layer();
   if (!m_viewer->orientation()->isVerticalTimeline()) {
-    int colCount = std::max(1, xsh->getColumnCount());
-    c1           = std::min(c1, colCount - 1);
+    c1 = std::min(c1, xsh->getColumnCount());
   }
 
   // units = cells in the repainted range
@@ -1363,6 +1362,11 @@ void CellArea::drawCells(QPainter &p, const QRect toBeUpdated) {
                 (uint64_t)std::max(0, c1 - c0 + 1));
 
   drawNonEmptyBackground(p);
+
+  if (!o->isVerticalTimeline()) {
+    int y = m_viewer->positionToXY(CellPosition(0, xsh->getColumnCount())).y();
+    p.fillRect(0, y, width(), o->cellHeight(), FreeColumnTint);
+  }
 
   drawSelectionBackground(p);
 
@@ -4172,6 +4176,7 @@ void CellArea::createCellMenu(QMenu &menu, bool isCellSelected, TXshCell cell,
     menu.addAction(cmdManager->getAction(MI_Insert));
     if (!soundTextCellsSelected) {
       menu.addAction(cmdManager->getAction(MI_CreateBlankDrawing));
+      menu.addAction(cmdManager->getAction(MI_InsertBlankDrawing));
       menu.addAction(cmdManager->getAction(MI_Duplicate));
     }
     menu.addSeparator();
@@ -4228,6 +4233,7 @@ void CellArea::createCellMenu(QMenu &menu, bool isCellSelected, TXshCell cell,
 
   } else {
     menu.addAction(cmdManager->getAction(MI_CreateBlankDrawing));
+    menu.addAction(cmdManager->getAction(MI_InsertBlankDrawing));
     menu.addSeparator();
     menu.addAction(cmdManager->getAction(MI_FillEmptyCell));
     if (cameraCellsSelected) {
@@ -4236,6 +4242,13 @@ void CellArea::createCellMenu(QMenu &menu, bool isCellSelected, TXshCell cell,
       menu.addAction(cmdManager->getAction(MI_ShiftKeyframesDown));
       menu.addAction(cmdManager->getAction(MI_ShiftKeyframesUp));
     }
+  }
+
+  int r0, c0, r1, c1;
+  m_viewer->getCellSelection()->getSelectedCells(r0, c0, r1, c1);
+  if (r1 > r0) {
+    menu.addSeparator();
+    menu.addAction(cmdManager->getAction(MI_RemoveSelectedSceneFrames));
   }
 
   // cell mark menu

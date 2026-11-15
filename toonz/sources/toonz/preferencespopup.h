@@ -141,8 +141,10 @@ private:
   void onUseNumpadForSwitchingStylesClicked();
   // Tools
   void onLevelBasedToolsDisplayChanged();
+  void onDefaultStartupToolChanged();
   // Xsheet
   void onShowKeyframesOnCellAreaChanged();
+  void onCurrentCellColorChanged();
   void onShowXSheetToolbarClicked();
   void onUnifyColumnVisibilityTogglesChanged();
   void onShowXsheetBreadcrumbsClicked();
@@ -152,6 +154,7 @@ private:
   // Preview
   void onBlankCountChanged();
   void onBlankColorChanged();
+  void onSyncSceneAndLevelViewChanged();
   // Onion Skin
   void onOnionSkinVisibilityChanged();
   void onOnionColorChanged();

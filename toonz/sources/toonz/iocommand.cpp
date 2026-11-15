@@ -30,6 +30,7 @@
 
 // TnzTools includes
 #include "tools/toolhandle.h"
+#include "tools/toolcommandids.h"
 
 // ToonzQt includes
 #include "toonzqt/gutil.h"
@@ -40,6 +41,7 @@
 #include "toonzqt/imageutils.h"
 
 // ToonzLib includes
+#include "toonz/preferences.h"
 #include "toonz/palettecontroller.h"
 #include "toonz/tscenehandle.h"
 #include "toonz/tobjecthandle.h"
@@ -87,6 +89,7 @@
 // Qt includes
 #include <QLabel>
 #include <QApplication>
+#include <QByteArray>
 #include <QClipboard>
 #include <QDirIterator>
 
@@ -1265,6 +1268,10 @@ bool IoCmd::saveSceneIfNeeded(QString msg) {
       SceneResources resources(scene, 0);
       resources.getDirtyResources(dirtyResources);
     }
+    if (FullColorPalette::instance()->getDirtyFlag()) {
+      dirtyResources << QStringLiteral("Raster Drawing Palette.tpl");
+      dirtyResources.removeDuplicates();
+    }
 
     if (!dirtyResources.empty()) {
       // show up to 5 items
@@ -1292,7 +1299,7 @@ bool IoCmd::saveSceneIfNeeded(QString msg) {
         return false;
       } else if (ret == 1) {
         // save non scene files
-        IoCmd::saveNonSceneFiles();
+        if (!IoCmd::saveNonSceneFiles()) return false;
       } else if (ret == 2) {
         // do nothing and continue
       }
@@ -1325,6 +1332,9 @@ void IoCmd::newScene() {
   // temporary clear the current level to prevent UI to access deleted level
   // while switching scenes
   app->getCurrentLevel()->setLevel(nullptr);
+
+  // An empty raster column can have a palette without a current level.
+  app->getPaletteController()->getCurrentLevelPalette()->setPalette(nullptr);
 
   IconGenerator::instance()->clearRequests();
   IconGenerator::instance()->clearSceneIcons();
@@ -1366,7 +1376,7 @@ void IoCmd::newScene() {
                           ->getCleanupParameters()
                           ->m_cleanupPalette.getPointer();
   PaletteController *paletteController = app->getPaletteController();
-  paletteController->getCurrentCleanupPalette()->setPalette(palette, -1);
+  paletteController->assignCleanupPalette(palette);
 
   TFilePath scenePath = scene->getScenePath();
   DvDirModel::instance()->refreshFolder(scenePath.getParentDir());
@@ -1379,7 +1389,12 @@ void IoCmd::newScene() {
   ToolHandle *toolH = TApp::instance()->getCurrentTool();
   if (toolH && toolH->getTool()) toolH->getTool()->reset();
 
-  CommandManager::instance()->execute("T_Hand");
+  const QByteArray defaultNewSceneTool =
+      Preferences::instance()->getDefaultNewSceneTool().toLatin1();
+  if (CommandManager::instance()->getAction(defaultNewSceneTool.constData()))
+    CommandManager::instance()->execute(defaultNewSceneTool.constData());
+  else
+    CommandManager::instance()->execute(T_Hand);
 
   CommandManager::instance()->enable(MI_SaveSubxsheetAs, false);
 
@@ -1849,7 +1864,9 @@ bool IoCmd::saveNonSceneFiles(int flags) {
   try {
     result = resources.save(scene->getScenePath(), !isAutosave);
     if (result) resources.updatePaths();
+    FullColorPalette::instance()->savePalette(scene);
   } catch (...) {
+    result = false;
     if (!isAutosave)
       DVGui::error(QObject::tr("Couldn't save all scene resources."));
   }
@@ -2016,10 +2033,14 @@ bool IoCmd::loadScene(const TFilePath &path, bool updateRecentFile,
   // while switching scenes
   app->getCurrentLevel()->setLevel(nullptr);
 
+  app->getPaletteController()->getCurrentLevelPalette()->setPalette(nullptr);
+
   TUndoManager::manager()->reset();
   IconGenerator::instance()->clearRequests();
   IconGenerator::instance()->clearSceneIcons();
   ImageManager::instance()->clear();
+
+  FullColorPalette::instance()->clear();
 
   CacheFxCommand::instance()->onNewScene();
 
@@ -3452,13 +3473,20 @@ public:
 
   void execute() override {
     TXshLevel *level = TApp::instance()->getCurrentLevel()->getLevel();
-    if (!level) {
+    TPalette *rasterPalette = TApp::instance()
+                                  ->getPaletteController()
+                                  ->getCurrentLevelPalette()
+                                  ->getPalette();
+    const bool emptyRasterPalette =
+        !level && rasterPalette &&
+        FullColorPalette::instance()->isFullColorPalette(rasterPalette);
+    if (!level && !emptyRasterPalette) {
       DVGui::warning("No current level.");
       return;
     }
-    TXshSimpleLevel *sl  = level->getSimpleLevel();
-    TXshPaletteLevel *pl = level->getPaletteLevel();
-    if (!sl && !pl) {
+    TXshSimpleLevel *sl  = level ? level->getSimpleLevel() : nullptr;
+    TXshPaletteLevel *pl = level ? level->getPaletteLevel() : nullptr;
+    if (!sl && !pl && !emptyRasterPalette) {
       DVGui::warning("Current level has no palette.");
       return;
     }
@@ -3467,7 +3495,10 @@ public:
     TPalette *palette;
     TFilePath palettePath;
     /*- SimpleLevelの場合 -*/
-    if (sl) {
+    if (emptyRasterPalette) {
+      palette     = rasterPalette;
+      palettePath = FullColorPalette::instance()->getPath();
+    } else if (sl) {
       palette = sl->getPalette();
       if (!palette) {
         DVGui::warning("No current palette");
@@ -3514,17 +3545,25 @@ public:
       palettePath = scene->decodeFilePath(palettePath);
     }
 
-    if (sl && sl->getPath().getType() == "pli")
-      sl->save(palettePath, TFilePath(), true);
-    else if (sl && sl->getType() & FULLCOLOR_TYPE)
-      FullColorPalette::instance()->savePalette(scene);
-    else
-      StudioPalette::instance()->save(palettePath, palette);
+    try {
+      if (sl && sl->getPath().getType() == "pli")
+        sl->save(palettePath, TFilePath(), true);
+      else if (emptyRasterPalette || (sl && sl->getType() & FULLCOLOR_TYPE))
+        FullColorPalette::instance()->savePalette(scene);
+      else
+        StudioPalette::instance()->save(palettePath, palette);
+    } catch (const TException &e) {
+      DVGui::warning(QObject::tr("Could not save the palette.\n%1")
+                         .arg(QString::fromStdWString(e.getMessage())));
+      return;
+    }
     /*- Dirtyフラグの変更 -*/
     if (sl)
       sl->getPalette()->setDirtyFlag(false);
     else if (pl)
       pl->getPalette()->setDirtyFlag(false);
+    else if (emptyRasterPalette)
+      palette->setDirtyFlag(false);
 
     if (Preferences::instance()->getBoolValue(resetUndoOnSavingLevel))
       TUndoManager::manager()->reset();
@@ -3535,6 +3574,53 @@ public:
         ->notifyPaletteDirtyFlagChanged();
   }
 } overwritePaletteCommandHandler;
+
+//=============================================================================
+// Save the shared raster palette as the global default
+//-----------------------------------------------------------------------------
+class SaveAsDefaultRasterPaletteCommandHandler final : public MenuItemHandler {
+public:
+  SaveAsDefaultRasterPaletteCommandHandler()
+      : MenuItemHandler(MI_SaveAsDefaultRasterPalette) {}
+
+  void execute() override {
+    TApp *app = TApp::instance();
+    TPaletteP palette(app->getCurrentPalette()->getPalette());
+    FullColorPalette *fullColorPalette = FullColorPalette::instance();
+    TXshLevel *level                   = app->getCurrentLevel()->getLevel();
+    if (!palette || palette->isCleanupPalette() ||
+        !fullColorPalette->isFullColorPalette(palette.getPointer()) ||
+        palette.getPointer() != app->getPaletteController()
+                                    ->getCurrentLevelPalette()
+                                    ->getPalette() ||
+        (level && level->getType() != OVL_XSHLEVEL)) {
+      DVGui::warning(QObject::tr("Select a raster drawing palette first."));
+      return;
+    }
+
+    const TFilePath path = fullColorPalette->getDefaultPalettePath();
+    QString question     = QObject::tr(
+            "Save the current raster drawing palette as the global default?\n\n"
+                "Projects with their own raster palette will keep using it.");
+    if (TSystem::doesExistFileOrLevel(path))
+      question +=
+          QObject::tr("\n\nThis will overwrite %1.").arg(path.getQString());
+    if (DVGui::MsgBox(question, QObject::tr("Save"), QObject::tr("Cancel"),
+                      0) != 1)
+      return;
+
+    try {
+      fullColorPalette->saveAsDefault(palette.getPointer());
+      StudioPalette::instance()->notifyTreeChange();
+    } catch (const TException &e) {
+      DVGui::warning(
+          QObject::tr("Could not save the default raster palette.\n%1")
+              .arg(QString::fromStdWString(e.getMessage())));
+    } catch (...) {
+      DVGui::warning(QObject::tr("Could not save the default raster palette."));
+    }
+  }
+} saveAsDefaultRasterPaletteCommandHandler;
 
 //=============================================================================
 // Save scene and levels
