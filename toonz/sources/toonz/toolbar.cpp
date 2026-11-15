@@ -29,6 +29,9 @@
 #include <QVBoxLayout>
 #include <QObject>
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 TEnv::IntVar ShowAllToolsToggle("ShowAllToolsToggle", 1);
 
 namespace {
@@ -91,6 +94,7 @@ Toolbar::Toolbar(QWidget *parent, bool isVertical)
 /*! Layout the tool buttons according to the state of the expandButton
  */
 void Toolbar::updateToolbar() {
+  TPROF_TIME("slot.Toolbar.updateToolbar");
   TApp *app                 = TApp::instance();
   TFrameHandle *frameHandle = app->getCurrentFrame();
 
@@ -155,14 +159,59 @@ void Toolbar::updateToolbar() {
     break;
   }
 
+  int levelBasedDisplay = Preferences::instance()->getLevelBasedToolsDisplay();
+
+  // Work out which buttons the toolbar should show before touching it. This
+  // slot runs on every xsheetChanged, frameSwitched, column switch and more,
+  // and the answer is nearly always what is already on screen; removing every
+  // action and adding them back forces a relayout and repaint regardless.
+  // The selection below mirrors the rebuild loop further down exactly.
+  std::vector<int> layout;
+  std::vector<char> enables;
+  bool allCreated = true;
+  {
+    bool actionEnabled = false;
+    for (int idx = 0; buttonLayout[idx].toolName; idx++) {
+      TTool *tool = TTool::getTool(buttonLayout[idx].toolName, targetType);
+      if (tool) tool->updateEnabled(rowIndex, colIndex);
+      bool isSeparator = !strncmp(buttonLayout[idx].toolName, "Separator", 9);
+      bool enable      = !levelBasedDisplay
+                             ? true
+                             : (!tool ? actionEnabled : tool->isEnabled());
+      if (!enable && !strncmp(buttonLayout[idx].toolName, T_Plastic, 9) &&
+          (m_toolbarLevel & LEVELCOLUMN_XSHLEVEL))
+        enable = true;
+      if (!m_isExpanded && buttonLayout[idx].collapsible) continue;
+      if (levelBasedDisplay == 2 && !enable) continue;
+      layout.push_back(idx);
+      enables.push_back(enable);
+      if (!buttonLayout[idx].action) allCreated = false;
+      // addAction() succeeds for every existing action; when one is missing
+      // allCreated is false and the full rebuild below runs instead.
+      actionEnabled = true;
+      if (isSeparator) actionEnabled = false;
+    }
+  }
+
+  if (allCreated && m_hasLastLayout && layout == m_lastLayout &&
+      m_lastExpanded == m_isExpanded &&
+      m_lastLevelBasedDisplay == levelBasedDisplay &&
+      m_lastOrientation == orientation()) {
+    // Same buttons in the same order: only their enabled state can differ.
+    TPROF_COUNT("toolbar.rebuildSkipped", 1);
+    if (levelBasedDisplay != 2)
+      for (size_t i = 0; i < layout.size(); i++)
+        buttonLayout[layout[i]].action->setEnabled(enables[i] != 0);
+    return;
+  }
+
+  TPROF_COUNT("toolbar.rebuilt", 1);
   // Hide action for now
   for (int idx = 0; buttonLayout[idx].toolName; idx++) {
     if (buttonLayout[idx].action) removeAction(buttonLayout[idx].action);
   }
 
   removeAction(m_expandAction);
-
-  int levelBasedDisplay = Preferences::instance()->getLevelBasedToolsDisplay();
 
   bool actionEnabled     = false;
   ToolHandle *toolHandle = TApp::instance()->getCurrentTool();
@@ -210,6 +259,12 @@ void Toolbar::updateToolbar() {
         (orientation() == Qt::Vertical) ? Qt::DownArrow : Qt::RightArrow);
     m_expandButton->setToolTip(tr("Expand toolbar"));
   }
+
+  m_lastLayout            = layout;
+  m_hasLastLayout         = true;
+  m_lastExpanded          = m_isExpanded;
+  m_lastLevelBasedDisplay = levelBasedDisplay;
+  m_lastOrientation       = orientation();
 
   update();
 }

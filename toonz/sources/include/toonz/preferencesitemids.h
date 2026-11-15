@@ -92,6 +92,14 @@ enum PreferencesItemId {
   quickTimeBackend,
   rhubarbPath,
   rhubarbTimeout,
+  whisperPath,
+  whisperModelPath,
+  whisperTimeout,
+
+  //----------
+  // AI Assist
+  comfyuiPath,
+  comfyuiUrl,
 
   //----------
   // Drawing
@@ -170,6 +178,7 @@ enum PreferencesItemId {
   levelNameDisplayType,
   showFrameNumberWithLetters,
   linkColumnNameWithLevel,
+  soundColumnWaveformAmplitude,
 
   //----------
   // Animation
@@ -186,6 +195,7 @@ enum PreferencesItemId {
   fitToFlipbookWhenPreview,
   generatedMovieViewEnabled,
   shortPlayFrameCount,
+  audioOutputDevice,
 
   //----------
   // Onion Skin

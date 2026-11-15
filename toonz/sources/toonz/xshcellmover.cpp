@@ -40,6 +40,9 @@
 #include <QPainter>
 #include <QDebug>
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 //=============================================================================
 
 CellsMover::CellsMover()
@@ -614,6 +617,7 @@ void LevelMoverTool::onClick(const QMouseEvent *e) {
 }
 
 void LevelMoverTool::onCellChange(int row, int col) {
+  TPROF_TIME("move.onCellChange");
   const Orientation *o = getViewer()->orientation();
   TXsheet *xsh         = getViewer()->getXsheet();
 
@@ -651,6 +655,7 @@ void LevelMoverTool::onCellChange(int row, int col) {
   m_validPos = canMoveColumns(pos);
   if (!m_validPos) return;
   if (m_moved) {
+    TPROF_TIME("move.undoMoveCells");
     cellsMover->undoMoveCells();
   }
   m_validPos = canMove(pos);
@@ -712,15 +717,30 @@ void LevelMoverTool::onCellChange(int row, int col) {
 
     m_lastPos = pos;
     cellsMover->setPos(pos.y, pos.x);
-    cellsMover->saveCells();
-    cellsMover->moveCells();
+    {
+      TPROF_TIME("move.saveCells");
+      cellsMover->saveCells();
+    }
+    {
+      TPROF_TIME("move.moveCells");
+      cellsMover->moveCells();
+    }
     m_moved = true;
   } else {
+    TPROF_TIME("move.moveCells");
     cellsMover->moveCells();
   }
 
-  xsh->updateFrameCount();
-  TApp::instance()->getCurrentXsheet()->notifyXsheetChanged();
+  {
+    TPROF_TIME("move.updateFrameCount");
+    xsh->updateFrameCount();
+  }
+  {
+    // Times the whole xsheetChanged cascade -- every slot connected to it
+    // runs synchronously inside this call, on every cell the drag crosses.
+    TPROF_TIME("notifyXsheetChanged.fromDrag");
+    TApp::instance()->getCurrentXsheet()->notifyXsheetChanged();
+  }
   if (cellsMover->getColumnTypeFromCell(0) == TXshColumn::eSoundType)
     TApp::instance()->getCurrentXsheet()->notifyXsheetSoundChanged();
   TRect selection(m_aimedPos, m_range);

@@ -20,6 +20,9 @@
 #include <QLabel>
 #include <QComboBox>
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 //=============================================================================
 
 BreadcrumbClickableLabel::BreadcrumbClickableLabel(QString labelName,
@@ -188,6 +191,7 @@ void BreadcrumbArea::hideEvent(QHideEvent *e) {
 //-----------------------------------------------------------------------------
 
 void BreadcrumbArea::updateBreadcrumbs() {
+  TPROF_TIME("slot.BreadcrumbArea.updateBreadcrumbs");
   if (isHidden()) return;
 
   // Remove the current layout

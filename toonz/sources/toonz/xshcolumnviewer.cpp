@@ -3034,6 +3034,8 @@ void ColumnArea::contextMenuEvent(QContextMenuEvent *event) {
       menu.addSeparator();
       menu.addAction(cmdManager->getAction(MI_InsertFx));
       menu.addAction(cmdManager->getAction(MI_NewNoteLevel));
+      if (xsh->getColumn(col) && xsh->getColumn(col)->getSoundColumn())
+        menu.addAction(cmdManager->getAction(MI_TranscribeSoundColumn));
       menu.addAction(cmdManager->getAction(MI_RemoveEmptyColumns));
       menu.addSeparator();
       if (m_viewer->getXsheet()->isColumnEmpty(col) ||

@@ -1,5 +1,7 @@
 #include "xshcellviewer.h"
 
+#include <cmath>
+
 // Tnz6 includes
 #include "xsheetviewer.h"
 #include "tapp.h"
@@ -38,6 +40,9 @@
 #include "toonz/txshsimplelevel.h"
 #include "toonz/txshsoundcolumn.h"
 #include "toonz/txshcell.h"
+
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
 #include "toonz/tstageobject.h"
 #include "toonz/tstageobjecttree.h"
 #include "toonz/sceneproperties.h"
@@ -72,6 +77,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QRegularExpression>
+
+#include <set>
 
 namespace {
 
@@ -616,6 +623,49 @@ QString SetCellMarkUndo::getHistoryString() {
 int SetCellMarkUndo::getHistoryType() { return HistoryType::Xsheet; }
 
 //=============================================================================
+// SetNoteColorUndo
+//-----------------------------------------------------------------------------
+
+SetNoteColorUndo::SetNoteColorUndo(const QList<Note> &notes, int idAfter)
+    : m_notes(notes), m_idAfter(idAfter) {}
+
+void SetNoteColorUndo::setId(bool before) const {
+  for (const Note &note : m_notes) {
+    if (!note.m_level) continue;
+    note.m_level->setFrameColorId(note.m_frameIndex,
+                                  (before) ? note.m_idBefore : m_idAfter);
+  }
+  TApp::instance()->getCurrentXsheet()->notifyXsheetChanged();
+  TApp::instance()->getCurrentScene()->setDirtyFlag(true);
+}
+
+void SetNoteColorUndo::undo() const { setId(true); }
+
+void SetNoteColorUndo::redo() const { setId(false); }
+
+int SetNoteColorUndo::getSize() const {
+  return sizeof *this + m_notes.size() * sizeof(Note);
+}
+
+QString SetNoteColorUndo::getHistoryString() {
+  QString colorName;
+  if (m_idAfter < 0)
+    colorName = QObject::tr("None", "Note Color");
+  else
+    colorName = TApp::instance()
+                    ->getCurrentScene()
+                    ->getScene()
+                    ->getProperties()
+                    ->getCellMark(m_idAfter)
+                    .name;
+  return QObject::tr("Set Note Color of %1 note(s) to %2")
+      .arg(QString::number(m_notes.size()))
+      .arg(colorName);
+}
+
+int SetNoteColorUndo::getHistoryType() { return HistoryType::Xsheet; }
+
+//=============================================================================
 // RenameCellField
 //-----------------------------------------------------------------------------
 
@@ -1030,11 +1080,28 @@ void RenameCellField::focusOutEvent(QFocusEvent *e) {
 }
 
 //-----------------------------------------------------------------------------
+// Cells of a note (sound text) column hold free text instead of a level name
+// and a frame number
+
+bool RenameCellField::isEditingNoteColumn() {
+  TXsheet *xsheet = m_viewer->getXsheet();
+  if (!xsheet) return false;
+  TXshColumn *column = xsheet->getColumn(m_col);
+  return column && column->getSoundTextColumn();
+}
+
+//-----------------------------------------------------------------------------
 // Override shortcut keys for cell selection commands
 
 bool RenameCellField::eventFilter(QObject *obj, QEvent *e) {
   if (e->type() != QEvent::ShortcutOverride)
     return QLineEdit::eventFilter(obj, e);  // return false;
+
+  // Cells of a note (sound text) column contain free text, so every keystroke
+  // must reach the field or single-key shortcuts would swallow the characters.
+  // Leaving the event to Qt lets the line edit claim text input and the
+  // standard editing strokes, while the other shortcuts keep working as usual.
+  if (isEditingNoteColumn()) return QLineEdit::eventFilter(obj, e);
 
   TCellSelection *cellSelection = dynamic_cast<TCellSelection *>(
       TApp::instance()->getCurrentSelection()->getSelection());
@@ -1093,6 +1160,12 @@ void RenameCellField::keyPressEvent(QKeyEvent *event) {
     break;
   case Qt::Key_Left:
   case Qt::Key_Right:
+    // left/right arrow for moving the cursor in the field while writing a
+    // note, as there would be no other way to edit the middle of the text
+    if (isEditingNoteColumn()) {
+      QLineEdit::keyPressEvent(event);
+      return;
+    }
     // ctrl+left/right arrow for moving cursor to the end in the field
     if (isCtrlPressed &&
         !Preferences::instance()->isUseArrowKeyToShiftCellSelectionEnabled()) {
@@ -1263,6 +1336,7 @@ void CellArea::drawFrameSeparator(QPainter &p, int row, int col,
 //-----------------------------------------------------------------------------
 
 void CellArea::drawCells(QPainter &p, const QRect toBeUpdated) {
+  TPROF_SCOPE(sp_t, "drawCells");
   TXsheet *xsh         = m_viewer->getXsheet();
   const Orientation *o = m_viewer->orientation();
   ColumnFan *columnFan = xsh->getColumnFan(o);
@@ -1282,6 +1356,10 @@ void CellArea::drawCells(QPainter &p, const QRect toBeUpdated) {
   if (!m_viewer->orientation()->isVerticalTimeline()) {
     c1 = std::min(c1, xsh->getColumnCount());
   }
+
+  // units = cells in the repainted range
+  sp_t.setUnits((uint64_t)std::max(0, r1 - r0 + 1) *
+                (uint64_t)std::max(0, c1 - c0 + 1));
 
   drawNonEmptyBackground(p);
 
@@ -1563,6 +1641,7 @@ void CellArea::drawExtenderHandles(QPainter &p) {
 //-----------------------------------------------------------------------------
 
 void CellArea::drawSoundCell(QPainter &p, int row, int col, bool isReference) {
+  TPROF_SCOPE(sp_cell, "drawSoundCell");
   const Orientation *o = m_viewer->orientation();
   TXshSoundColumn *soundColumn =
       m_viewer->getXsheet()->getColumn(col)->getSoundColumn();
@@ -1703,34 +1782,88 @@ void CellArea::drawSoundCell(QPainter &p, int row, int col, bool isReference) {
 
   int i;
   int z = 100 / frameZoomF;
-  for (i = begin; i <= end; i++) {
-    soundLevel->getValueAtPixel(o, soundPixel, minmax);
-    soundPixel += z;  // ++;
-    int min, max;
-    pmin = minmax.first;
-    pmax = minmax.second;
 
-    min = tcrop((int)pmin, -trackWidth / 2, 0) + center;
-    max = tcrop((int)pmax, 0, trackWidth / 2 - 1) + center;
+  // Gain sections scale the cached waveform at draw time. The cache itself
+  // stays per level, since every clip of the same file shares it.
+  double gainDb     = soundColumn->getGainDbAtRow(row);
+  double gainFactor = (gainDb == 0.0) ? 1.0 : std::pow(10.0, gainDb / 20.0);
 
-    if (scrub && i % 2) {
-      p.setPen(m_viewer->getSoundColumnHlColor());
-      QLine stroke = o->horizontalLine(i, previewBounds.adjusted(-1, -1));
-      p.drawLine(stroke);
-    } else if (i != begin || !isFirstRow) {
-      // preview tool on the right side
-      if (i % 2)
-        p.setPen(cellColor);
-      else
+  // Time the per-pixel waveform loop separately from the rest of the cell.
+  // The map lookup inside it is only stopwatched on every 64th cell, so the
+  // measurement itself does not dominate what it is measuring; scale
+  // valueLookup_sampled up by (drawSoundCell calls / its own calls) to
+  // estimate the full cost.
+  static unsigned sp_cellTick = 0;
+  const bool sp_sampleLookup  = ((sp_cellTick++ & 63u) == 0u);
+  tprof::Stopwatch sp_lookupWatch;
+  uint64_t sp_lookups = 0, sp_lines = 0;
+
+  {
+    TPROF_SCOPE(sp_loop, "waveLoop");
+    sp_loop.setUnits((uint64_t)std::max(0, end - begin + 1));
+
+    for (i = begin; i <= end; i++) {
+      if (sp_sampleLookup) {
+        sp_lookupWatch.start();
+        soundLevel->getValueAtPixel(o, soundPixel, minmax);
+        sp_lookupWatch.stop();
+        sp_lookups++;
+      } else
+        soundLevel->getValueAtPixel(o, soundPixel, minmax);
+      soundPixel += z;  // ++;
+      int min, max;
+      pmin = minmax.first * gainFactor;
+      pmax = minmax.second * gainFactor;
+
+      min = tcrop((int)pmin, -trackWidth / 2, 0) + center;
+      max = tcrop((int)pmax, 0, trackWidth / 2 - 1) + center;
+
+      if (scrub && i % 2) {
+        p.setPen(m_viewer->getSoundColumnHlColor());
+        QLine stroke = o->horizontalLine(i, previewBounds.adjusted(-1, -1));
+        p.drawLine(stroke);
+        sp_lines++;
+      } else if (i != begin || !isFirstRow) {
+        // preview tool on the right side
+        if (i % 2)
+          p.setPen(cellColor);
+        else
+          p.setPen(m_viewer->getSoundColumnTrackColor());
+        QLine stroke = o->horizontalLine(i, previewBounds.adjusted(-1, -1));
+        p.drawLine(stroke);
+        sp_lines++;
+      }
+      if (!o->isVerticalTimeline() || i != begin) {
+        // "audio track" in the middle of the column
         p.setPen(m_viewer->getSoundColumnTrackColor());
-      QLine stroke = o->horizontalLine(i, previewBounds.adjusted(-1, -1));
-      p.drawLine(stroke);
+        QLine midLine = o->horizontalLine(i, NumberRange(min, max));
+        p.drawLine(midLine);
+        sp_lines++;
+      }
     }
-    if (!o->isVerticalTimeline() || i != begin) {
-      // "audio track" in the middle of the column
-      p.setPen(m_viewer->getSoundColumnTrackColor());
-      QLine midLine = o->horizontalLine(i, NumberRange(min, max));
-      p.drawLine(midLine);
+  }
+
+  TPROF_COUNT("drawLine", sp_lines);
+  if (sp_lookups)
+    TPROF_RECORD("valueLookup_sampled", sp_lookupWatch.nanos(), sp_lookups);
+
+  if (gainDb != 0.0) {
+    // Boosts tint warm and cuts tint cool, so the column reads at a glance.
+    bool boost = gainDb > 0.0;
+    p.fillRect(trackRect,
+               boost ? QColor(255, 140, 0, 60) : QColor(60, 140, 255, 60));
+    // The label only fits where the track is wide enough; the horizontal
+    // timeline shows the tint alone.
+    if (soundColumn->isGainSectionStart(row) && trackRect.width() >= 30) {
+      QFont savedFont = p.font();
+      QFont labelFont = savedFont;
+      labelFont.setPixelSize(9);
+      p.setFont(labelFont);
+      p.setPen(boost ? QColor(255, 190, 90) : QColor(140, 190, 255));
+      p.drawText(
+          trackRect.adjusted(2, 0, 0, 0), Qt::AlignLeft | Qt::AlignTop,
+          QString("%1%2dB").arg(boost ? "+" : "").arg(gainDb, 0, 'f', 1));
+      p.setFont(savedFont);
     }
   }
 
@@ -2475,6 +2608,19 @@ void CellArea::drawSoundTextColumn(QPainter &p, int r0, int r1, int col) {
   QColor selectedCellColor = m_viewer->getSelectedSoundTextColumnColor();
   QColor sideColor         = m_viewer->getSoundTextColumnBorderColor();
 
+  auto blendNoteColor = [](const QColor &base, const QColor &note,
+                           double ratio) {
+    return QColor(
+        (int)std::round(base.red() * (1.0 - ratio) + note.red() * ratio),
+        (int)std::round(base.green() * (1.0 - ratio) + note.green() * ratio),
+        (int)std::round(base.blue() * (1.0 - ratio) + note.blue() * ratio));
+  };
+  // the cell body keeps enough of its base color for the black note text to
+  // stay readable; the drag handle carries no text, so it takes nearly the
+  // full note color and is what makes the column scannable
+  const double noteBodyRatio       = 0.45;
+  const double noteDragHandleRatio = 0.8;
+
   TCellSelection *cellSelection     = m_viewer->getCellSelection();
   TColumnSelection *columnSelection = m_viewer->getColumnSelection();
   bool isColSelected                = columnSelection->isColumnSelected(col);
@@ -2523,11 +2669,38 @@ void CellArea::drawSoundTextColumn(QPainter &p, int r0, int r1, int col) {
 
     // for each cell block with the same content
 
+    // The note color is stored on the level frame, so it tints every cell
+    // showing the same note. Ids refer to the scene's cell mark palette.
+    QColor noteColor;
+    if (TXshSoundTextLevel *noteLevel = cell.getSoundTextLevel()) {
+      int noteColorId =
+          noteLevel->getFrameColorId(cell.m_frameId.getNumber() - 1);
+      if (noteColorId >= 0) {
+        QList<TSceneProperties::CellMark> marks = TApp::instance()
+                                                      ->getCurrentScene()
+                                                      ->getScene()
+                                                      ->getProperties()
+                                                      ->getCellMarks();
+        if (noteColorId < marks.size()) {
+          TPixel32 markColor = marks[noteColorId].color;
+          noteColor          = QColor(markColor.r, markColor.g, markColor.b);
+        }
+      }
+    }
+
     // paint background and other stuffs
     for (auto info : infoList) {
       bool isSelected =
           isColSelected || cellSelection->isCellSelected(info.row, col);
       QColor tmpCellColor = (isSelected) ? selectedCellColor : cellColor;
+      QColor tmpSideColor = sideColor;
+      // blend rather than replace, so the note text stays readable and
+      // selected cells remain distinguishable from unselected ones
+      if (noteColor.isValid()) {
+        tmpCellColor = blendNoteColor(tmpCellColor, noteColor, noteBodyRatio);
+        tmpSideColor =
+            blendNoteColor(sideColor, noteColor, noteDragHandleRatio);
+      }
       if (!o->isVerticalTimeline() && info.row != rowTo)
         info.rect.adjust(0, 0, 2, 0);
       p.fillRect(info.rect, QBrush(tmpCellColor));
@@ -2537,7 +2710,7 @@ void CellArea::drawSoundTextColumn(QPainter &p, int r0, int r1, int col) {
           Preferences::instance()->isCurrentTimelineIndicatorEnabled())
         drawCurrentTimeIndicator(p, info.xy, col);
 
-      drawDragHandle(p, info.xy, sideColor);
+      drawDragHandle(p, info.xy, tmpSideColor);
       drawEndOfDragHandle(p, info.row == rowTo, info.xy, tmpCellColor);
       drawLockedDottedLine(p, xsh->getColumn(col)->isLocked(), info.xy,
                            tmpCellColor);
@@ -3156,6 +3329,13 @@ bool CellArea::getEaseHandles(int r0, int r1, double e0, double e1, int &rh0,
 
 void CellArea::paintEvent(QPaintEvent *event) {
   QRect toBeUpdated = event->rect();
+
+  // units = painted pixels. Compare against width()*height() per call to see
+  // whether a scrub drag is repainting the whole visible area every time.
+  TPROF_SCOPE(sp_t, "paintEvent");
+  sp_t.setUnits((uint64_t)toBeUpdated.width() * (uint64_t)toBeUpdated.height());
+  TPROF_GAUGE("cellArea.widget_w", width());
+  TPROF_GAUGE("cellArea.widget_h", height());
 
   QPainter p(this);
   p.setClipRect(toBeUpdated);
@@ -3848,6 +4028,9 @@ void CellArea::createCellMenu(QMenu &menu, bool isCellSelected, TXshCell cell,
     menu.addAction(cmdManager->getAction(MI_LoadLevel));
     menu.addAction(cmdManager->getAction(MI_NewLevel));
     menu.addSeparator();
+  } else {
+    menu.addAction(cmdManager->getAction(MI_AdjustSoundGain));
+    menu.addSeparator();
   }
 
   if (isCellSelected) {
@@ -4030,6 +4213,9 @@ void CellArea::createCellMenu(QMenu &menu, bool isCellSelected, TXshCell cell,
                                         m_viewer->getXsheet()))
       menu.addAction(cmdManager->getAction(MI_CanvasSize));
 
+    if (soundCellsSelected)
+      menu.addAction(cmdManager->getAction(MI_TranscribeSoundColumn));
+
     QMenu *lipSyncMenu = new QMenu(tr("Lip Sync"), this);
     {
       if (sl ||
@@ -4098,6 +4284,41 @@ void CellArea::createCellMenu(QMenu &menu, bool isCellSelected, TXshCell cell,
     }
 
     menu.addMenu(marksMenu);
+
+    TXshSoundTextLevel *noteLevel = cell.getSoundTextLevel();
+    if (noteLevel) {
+      QMenu *noteColorsMenu    = new QMenu(tr("Note Color"), this);
+      int frameIndex           = cell.m_frameId.getNumber() - 1;
+      int noteColorId          = noteLevel->getFrameColorId(frameIndex);
+      QAction *noteColorAction = noteColorsMenu->addAction(tr("None"));
+      noteColorAction->setCheckable(true);
+      noteColorAction->setChecked(noteColorId == -1);
+      noteColorAction->setEnabled(noteColorId != -1);
+      noteColorAction->setData(QList<QVariant>{row, col, -1});
+      connect(noteColorAction, &QAction::triggered, this,
+              &CellArea::onSetNoteColor);
+
+      QList<TSceneProperties::CellMark> marks = TApp::instance()
+                                                    ->getCurrentScene()
+                                                    ->getScene()
+                                                    ->getProperties()
+                                                    ->getCellMarks();
+      int curId = 0;
+      for (auto mark : marks) {
+        QString label = QString("%1: %2").arg(curId).arg(mark.name);
+        noteColorAction =
+            noteColorsMenu->addAction(getColorChipIcon(mark.color), label);
+        noteColorAction->setCheckable(true);
+        noteColorAction->setChecked(noteColorId == curId);
+        noteColorAction->setEnabled(noteColorId != curId);
+        noteColorAction->setData(QList<QVariant>{row, col, curId});
+        connect(noteColorAction, &QAction::triggered, this,
+                &CellArea::onSetNoteColor);
+        curId++;
+      }
+
+      menu.addMenu(noteColorsMenu);
+    }
   }
 }
 
@@ -4360,6 +4581,51 @@ void CellArea::onSetCellMark() {
   int col               = params[1].toInt();
   int id                = params[2].toInt();
   SetCellMarkUndo *undo = new SetCellMarkUndo(row, col, id);
+  undo->redo();
+  TUndoManager::manager()->add(undo);
+}
+
+//-----------------------------------------------------------------------------
+
+void CellArea::onSetNoteColor() {
+  QAction *senderAction = qobject_cast<QAction *>(sender());
+  assert(senderAction);
+  QList<QVariant> params = senderAction->data().toList();
+  assert(params.count() == 3);
+  int row     = params[0].toInt();
+  int col     = params[1].toInt();
+  int colorId = params[2].toInt();
+
+  TXsheet *xsh = m_viewer->getXsheet();
+
+  // recolor every distinct note in the current selection when the clicked cell
+  // belongs to it, and only the clicked note otherwise
+  int r0 = row, c0 = col, r1 = row, c1 = col;
+  TCellSelection *cellSelection = m_viewer->getCellSelection();
+  if (cellSelection && !cellSelection->isEmpty() &&
+      cellSelection->isCellSelected(row, col))
+    cellSelection->getSelectedCells(r0, c0, r1, c1);
+
+  // a note spans several cells, so collect it once
+  std::set<std::pair<TXshSoundTextLevel *, int>> collectedNotes;
+  QList<SetNoteColorUndo::Note> notes;
+  for (int c = c0; c <= c1; c++) {
+    for (int r = r0; r <= r1; r++) {
+      TXshCell cell             = xsh->getCell(r, c);
+      TXshSoundTextLevel *level = cell.getSoundTextLevel();
+      if (!level) continue;
+      int frameIndex = cell.m_frameId.getNumber() - 1;
+      if (frameIndex < 0) continue;
+      if (!collectedNotes.insert(std::make_pair(level, frameIndex)).second)
+        continue;
+      notes.append(SetNoteColorUndo::Note{TXshSoundTextLevelP(level),
+                                          frameIndex,
+                                          level->getFrameColorId(frameIndex)});
+    }
+  }
+  if (notes.isEmpty()) return;
+
+  SetNoteColorUndo *undo = new SetNoteColorUndo(notes, colorId);
   undo->redo();
   TUndoManager::manager()->add(undo);
 }

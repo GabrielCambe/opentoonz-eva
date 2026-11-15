@@ -127,6 +127,8 @@ public:
   void setCameraUnits();
   // Saving
   void setRasterBackgroundColor();
+  // Preview
+  void setAudioOutputDevice();
 
 public:
   static Preferences *instance();
@@ -306,7 +308,14 @@ public:
   bool getFfmpegMultiThread() const { return getBoolValue(ffmpegMultiThread); }
   bool isUseQuickTimeBackend() const { return getBoolValue(quickTimeBackend); }
   QString getRhubarbPath() const { return getStringValue(rhubarbPath); }
+  QString getComfyUIPath() const { return getStringValue(comfyuiPath); }
+  QString getComfyUIUrl() const { return getStringValue(comfyuiUrl); }
   int getRhubarbTimeout() { return getIntValue(rhubarbTimeout); }
+  QString getWhisperPath() const { return getStringValue(whisperPath); }
+  QString getWhisperModelPath() const {
+    return getStringValue(whisperModelPath);
+  }
+  int getWhisperTimeout() { return getIntValue(whisperTimeout); }
 
   // Drawing  tab
   QString getDefRasterFormat() const { return getStringValue(DefRasterFormat); }
@@ -485,6 +494,10 @@ public:
   bool isLinkColumnNameWithLevelEnabled() const {
     return getBoolValue(linkColumnNameWithLevel);
   }
+  //! Vertical scale of the sound column waveform, in percent.
+  int getSoundColumnWaveformAmplitude() const {
+    return getIntValue(soundColumnWaveformAmplitude);
+  }
 
   // Animation  tab
   int getKeyframeType() const { return getIntValue(keyframeType); }
@@ -502,6 +515,9 @@ public:
   }
   int getShortPlayFrameCount() const {
     return getIntValue(shortPlayFrameCount);
+  }
+  QString getAudioOutputDevice() const {
+    return getStringValue(audioOutputDevice);
   }
   bool previewAlwaysOpenNewFlipEnabled() const {
     return getBoolValue(previewAlwaysOpenNewFlip);

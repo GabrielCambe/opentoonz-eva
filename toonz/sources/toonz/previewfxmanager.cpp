@@ -49,6 +49,9 @@
 
 #include "previewfxmanager.h"
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 //=======================================================================================================
 
 // Resume: The 'Preview Fx' command shows a flipbook associated with given fx,
@@ -1514,6 +1517,7 @@ void PreviewFxManager::onFxChanged() {
 //-----------------------------------------------------------------------------
 
 void PreviewFxManager::onXsheetChanged() {
+  TPROF_TIME("slot.PreviewFxManager.onXsheetChanged");
   // Update all rendered frames, if necessary
   if (m_previewInstances.size()) {
     QMap<unsigned long, PreviewFxInstance *>::iterator it;

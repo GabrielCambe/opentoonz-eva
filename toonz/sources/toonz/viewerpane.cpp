@@ -68,6 +68,9 @@
 
 #include "viewerpane.h"
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 using namespace DVGui;
 
 extern TEnv::IntVar EnvViewerPreviewBehavior;
@@ -105,6 +108,13 @@ BaseViewerPanel::BaseViewerPanel(QWidget *parent, Qt::WindowFlags flags)
   TApp *app = TApp::instance();
 
   setFrameStyle(QFrame::StyledPanel);
+
+  // Coalesces a burst of edits (one xsheetChanged per cell a drag crosses) into
+  // a single soundtrack rebuild once they stop.
+  m_soundWarmupTimer.setSingleShot(true);
+  m_soundWarmupTimer.setInterval(250);
+  connect(&m_soundWarmupTimer, &QTimer::timeout, this,
+          &BaseViewerPanel::warmUpSoundtrack);
 
   m_mainLayout = new QVBoxLayout();
   m_mainLayout->setContentsMargins(0, 0, 0, 0);
@@ -724,6 +734,7 @@ void BaseViewerPanel::updateFrameMarkers() {
 //-----------------------------------------------------------------------------
 
 void BaseViewerPanel::onSceneChanged() {
+  TPROF_TIME("slot.BaseViewerPanel.onSceneChanged");
   updateFrameRange();
   updateFrameMarkers();
   changeWindowTitle();
@@ -742,6 +753,32 @@ void BaseViewerPanel::onSceneChanged() {
   int frameIndex = TApp::instance()->getCurrentFrame()->getFrameIndex();
   if (m_keyFrameButton->getCurrentFrame() != frameIndex)
     m_keyFrameButton->setCurrentFrame(frameIndex);
+
+  // Don't rebuild the soundtrack synchronously here. hasSoundtrack() mixes
+  // every sound column in the scene and this slot runs on every xsheetChanged,
+  // so after a sound edit invalidated the mix it cost a full remix (~180 ms)
+  // for every cell a drag crossed.
+  //
+  // Nor can the rebuild simply be left to the first played frame: playback is
+  // clocked by PlaybackExecutor on its own thread, which keeps queueing frames
+  // while the GUI thread is busy mixing. Those frames are then handled back to
+  // back, each one queueing its slice of audio, and the audio stays behind the
+  // picture by however long the mix took.
+  //
+  // So drop the stale mix now and rebuild it once edits settle, before
+  // playback is likely to start.
+  m_sound         = NULL;
+  m_hasSoundtrack = false;
+  m_first         = true;
+  m_soundWarmupTimer.start();  // restarts the countdown on each edit
+}
+
+//-----------------------------------------------------------------------------
+
+void BaseViewerPanel::warmUpSoundtrack() {
+  // If playback already started, onFrameSwitched() owns the rebuild.
+  if (m_playing) return;
+  TPROF_TIME("viewer.warmUpSoundtrack");
   hasSoundtrack();
 }
 

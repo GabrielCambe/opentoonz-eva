@@ -46,6 +46,9 @@
 #include <QMouseEvent>
 #include <QMainWindow>
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 TEnv::IntVar FrameDisplayStyleInXsheetRowArea(
     "FrameDisplayStyleInXsheetRowArea", 0);
 
@@ -1060,6 +1063,59 @@ void XsheetViewer::resetScrubHighlight() {
 }
 
 //-----------------------------------------------------------------------------
+// Bounding rect of rows r0..r1 in one column, in cell-area coordinates.
+// Built by uniting the rects of the corner cells rather than by arithmetic on
+// the axes, because in timeline mode the layer axis is flipped and the frame
+// axis is scaled by the zoom factor; asking positionToXY for each corner keeps
+// both orientations correct. One row and one column of padding covers the bits
+// a sound cell draws slightly outside its nominal rect (drag handles, the
+// yellow clipping border).
+
+QRect XsheetViewer::scrubHighlightRect(int col, int r0, int r1) const {
+  if (col < 0 || r1 < r0) return QRect();
+
+  QRect cell   = orientation()->rect(PredefinedRect::CELL);
+  int firstRow = std::max(0, r0 - 1), lastRow = r1 + 1;
+  int firstCol = std::max(0, col - 1), lastCol = col + 1;
+
+  QRect r = cell.translated(positionToXY(CellPosition(firstRow, col)));
+  r       = r.united(cell.translated(positionToXY(CellPosition(lastRow, col))));
+  r = r.united(cell.translated(positionToXY(CellPosition(firstRow, firstCol))));
+  r = r.united(cell.translated(positionToXY(CellPosition(lastRow, lastCol))));
+  return r;
+}
+
+//-----------------------------------------------------------------------------
+// The highlight always grows and shrinks from the anchor row, and the column
+// is fixed for the whole drag, so the old and new ranges overlap and their
+// union is a single rect in one column. Repainting that instead of the entire
+// visible cell area is what keeps a scrub drag cheap.
+
+void XsheetViewer::updateScrubHighlight(int row, int startRow, int col) {
+  int oldCol = m_scrubCol, oldR0 = m_scrubRow0, oldR1 = m_scrubRow1;
+
+  setScrubHighlight(row, startRow, col);
+
+  bool hadOld = (oldCol >= 0 && oldR1 >= oldR0);
+  // Column is pinned on the first setScrubHighlight of a drag, so a differing
+  // column here would mean state we do not understand; fall back to a full
+  // repaint rather than leave stale pixels behind.
+  if (hadOld && oldCol != m_scrubCol) {
+    updateCells();
+    return;
+  }
+
+  int r0 = hadOld ? std::min(oldR0, m_scrubRow0) : m_scrubRow0;
+  int r1 = hadOld ? std::max(oldR1, m_scrubRow1) : m_scrubRow1;
+
+  QRect dirty = scrubHighlightRect(m_scrubCol, r0, r1);
+  if (dirty.isEmpty())
+    updateCells();
+  else
+    m_cellArea->update(dirty);
+}
+
+//-----------------------------------------------------------------------------
 
 void XsheetViewer::getScrubHeighlight(int &R0, int &R1) {
   R0 = m_scrubRow0;
@@ -1465,6 +1521,7 @@ void XsheetViewer::onSceneSwitched() {
 //-----------------------------------------------------------------------------
 
 void XsheetViewer::onXsheetChanged() {
+  TPROF_TIME("slot.XsheetViewer.onXsheetChanged");
   refreshContentSize(0, 0);
   updateAllAree();
 
@@ -1780,6 +1837,7 @@ void XsheetViewer::clearNoteWidgets() {
 //-----------------------------------------------------------------------------
 
 void XsheetViewer::changeWindowTitle() {
+  TPROF_TIME("slot.XsheetViewer.changeWindowTitle");
   TApp *app         = TApp::instance();
   ToonzScene *scene = app->getCurrentScene()->getScene();
   if (!scene || !app->getCurrentFrame()->isEditingScene()) return;

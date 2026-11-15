@@ -53,6 +53,9 @@
 #include <QTimer>
 #include <algorithm>
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 namespace {
 QString fidToFrameNumberWithLetter(int f) {
   QString str = QString::number((int)(f / 10));
@@ -1840,6 +1843,7 @@ void Filmstrip::onChooseLevelComboChanged(int index) {
 /*! update combo items when the contents of scene cast are changed
  */
 void Filmstrip::updateChooseLevelComboItems() {
+  TPROF_TIME("slot.Filmstrip.updateChooseLevelComboItems");
   // clear items
   m_chooseLevelCombo->clear();
   for (auto oldLevel : m_levels) oldLevel->release();
@@ -1854,12 +1858,19 @@ void Filmstrip::updateChooseLevelComboItems() {
     scene->getLevelSet()->listLevels(levels);
     std::vector<TXshLevel *>::iterator it;
 
+    // Gather the used levels once. isLevelUsed() rebuilds this same set by
+    // walking every cell of the xsheet (and its sub-xsheets), so calling it
+    // per level scanned the whole xsheet once for every level in the scene --
+    // on every xsheetChanged, i.e. on every cell a drag crosses.
+    std::set<TXshLevel *> usedLevels;
+    scene->getTopXsheet()->getUsedLevels(usedLevels);
+
     for (it = levels.begin(); it != levels.end(); ++it) {
       // register only TLV and PLI
       TXshSimpleLevel *sl = (*it)->getSimpleLevel();
       if (sl) {
         // register only used level in xsheet
-        if (!scene->getTopXsheet()->isLevelUsed(sl)) continue;
+        if (usedLevels.count(static_cast<TXshLevel *>(sl)) == 0) continue;
 
         sl->addRef();
         m_levels.push_back(sl);

@@ -21,6 +21,9 @@
 #include <QMap>
 #include "tstream.h"
 
+#define PROF_MODULE "toonzlib"
+#include "toonzprofiling.h"
+
 namespace {
 QMap<int, QPair<QString, TPixel32>> filterColors;
 };
@@ -99,6 +102,11 @@ bool TXshCellColumn::isCellEmpty(int row) const {
 
 //--- debug only
 void TXshCellColumn::checkColumn() const {
+  // Note: the body is not compiled out by NDEBUG. Only the asserts vanish; the
+  // getRange/getRowCount/getMaxFrame calls remain, and each is O(column
+  // length). setCell() below calls this unconditionally. Deliberately NOT
+  // instrumented: a side effect here would stop the optimiser discarding the
+  // body in Release, which would manufacture the cost we are measuring.
   assert(m_first >= 0);
   int r0, r1;
   int range = getRange(r0, r1);
@@ -157,6 +165,8 @@ void TXshCellColumn::getCells(int row, int rowCount, TXshCell cells[]) {
 //-----------------------------------------------------------------------------
 
 bool TXshCellColumn::setCell(int row, const TXshCell &cell) {
+  TPROF_SCOPE(sp_sc, "cellColumn.setCell");
+  sp_sc.setUnits((uint64_t)m_cells.size());
   if (!canSetCell(cell)) return false;
   assert(row >= 0);
 #ifndef NDEBUG
@@ -227,6 +237,8 @@ bool TXshCellColumn::setCell(int row, const TXshCell &cell) {
 //-----------------------------------------------------------------------------
 
 bool TXshCellColumn::setCells(int row, int rowCount, const TXshCell cells[]) {
+  TPROF_SCOPE(sp_s, "cellColumn.setCells");
+  sp_s.setUnits((uint64_t)(rowCount > 0 ? rowCount : 0));
   assert(row >= 0);
   int i;
   for (i = 0; i < rowCount; i++)

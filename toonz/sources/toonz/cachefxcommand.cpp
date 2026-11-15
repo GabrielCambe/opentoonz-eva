@@ -29,6 +29,9 @@
 
 #include "cachefxcommand.h"
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 //******************************************************************************************
 //    Preliminaries
 //******************************************************************************************
@@ -149,6 +152,7 @@ void CacheFxCommand::onFxChanged() {
 //---------------------------------------------------------------------------
 
 void CacheFxCommand::onXsheetChanged() {
+  TPROF_TIME("slot.CacheFxCommand.onXsheetChanged");
   TPassiveCacheManager::instance()->onXsheetChanged();
 
   // Update the disabled cache fx commands - retrieve the current dag

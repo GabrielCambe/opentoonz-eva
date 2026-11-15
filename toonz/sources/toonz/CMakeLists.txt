@@ -59,6 +59,8 @@ set(MOC_HEADERS
     linesfadepopup.h
     lipsyncpopup.h
     autolipsyncpopup.h
+    soundtranscriber.h
+    transcribepopup.h
     loadfolderpopup.h
     locatorpopup.h
     magpiefileimportpopup.h
@@ -80,6 +82,7 @@ set(MOC_HEADERS
     projectpopup.h
     psdsettingspopup.h
     reframepopup.h
+    soundgainpopup.h
     renumberpopup.h
     reslist.h
     ruler.h
@@ -150,6 +153,10 @@ if(PLATFORM EQUAL 64)
         ../stopmotion/canon.h
         ../stopmotion/stopmotionserial.h
         ../stopmotion/stopmotionlight.h
+        ../aiassist/comfyclient.h
+        ../aiassist/graphtemplate.h
+        ../aiassist/graphconvert.h
+        ../aiassist/aiassistcontroller.h
         cameracapturelevelcontrol.h
         penciltestpopup.h
         navtageditorpopup.h
@@ -209,6 +216,7 @@ set(HEADERS
     xdtsio.h
     sxfio.h
     levelcommand.h
+    transcriptalign.h
 # Tracker file
     ObjectTracker.h
     dummyprocessor.h
@@ -291,6 +299,9 @@ set(SOURCES
     levelsettingspopup.cpp
     lipsyncpopup.cpp
     autolipsyncpopup.cpp
+    soundtranscriber.cpp
+    transcribepopup.cpp
+    transcriptalign.cpp
     magpiefileimportpopup.cpp
     outputsettingspopup.cpp
     overwritepopup.cpp
@@ -389,6 +400,7 @@ set(SOURCES
     locatorpopup.cpp
     styleshortcutswitchablepanel.cpp
     reframepopup.cpp
+    soundgainpopup.cpp
     autoinputcellnumberpopup.cpp
     colormodelbehaviorpopup.cpp
     boardsettingspopup.cpp
@@ -424,6 +436,10 @@ if(PLATFORM EQUAL 64)
         ../stopmotion/canon.cpp
         ../stopmotion/stopmotionserial.cpp
         ../stopmotion/stopmotionlight.cpp
+        ../aiassist/comfyclient.cpp
+        ../aiassist/graphtemplate.cpp
+        ../aiassist/graphconvert.cpp
+        ../aiassist/aiassistcontroller.cpp
         cameracapturelevelcontrol.cpp
         penciltestpopup.cpp
         navtageditorpopup.cpp
@@ -497,6 +513,7 @@ include_directories(
     ../../sources/toonzfarm/include
     ../../sources/toonzqt
     ../../sources/stopmotion
+    ../../sources/aiassist
     ../../sources/tnztools   # Required for SelectionScaleField, SelectionRotationField, etc.
 )
 

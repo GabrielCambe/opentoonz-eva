@@ -94,6 +94,9 @@
 
 #include "sceneviewer.h"
 
+#define PROF_MODULE "toonz"
+#include "toonzprofiling.h"
+
 TEnv::IntVar RotateOnCameraCenter("RotateOnCameraCenter", 0);
 TEnv::DoubleVar RotateAngle("RotateAngle", 90);
 
@@ -3246,6 +3249,7 @@ void SceneViewer::onLevelSwitched() {
 //-----------------------------------------------------------------------------
 
 void SceneViewer::onXsheetChanged() {
+  TPROF_TIME("slot.SceneViewer.onXsheetChanged");
   m_forceGlFlush = true;
   TTool *tool    = TApp::instance()->getCurrentTool()->getTool();
   if (tool && tool->isEnabled()) tool->updateMatrix();

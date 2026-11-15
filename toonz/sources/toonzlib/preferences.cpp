@@ -15,6 +15,7 @@
 
 // TnzCore includes
 #include "tsystem.h"
+#include "tsound.h"
 #include "tconvert.h"
 #include "tundo.h"
 #include "tbigmemorymanager.h"
@@ -281,6 +282,7 @@ Preferences::Preferences() {
   setUnits();
   setCameraUnits();
   setUndoMemorySize();
+  setAudioOutputDevice();
 
   // Load level formats
   getDefaultLevelFormats(m_levelFormats);
@@ -523,7 +525,18 @@ void Preferences::definePreferenceItems() {
   define(ffmpegMultiThread, "ffmpegMultiThread", QMetaType::Bool, false);
   define(quickTimeBackend, "quickTimeBackend", QMetaType::Bool, false);
   define(rhubarbPath, "rhubarbPath", QMetaType::QString, "");
+
+  // AI Assist. O default da URL e o mesmo que o painel usava quando lia
+  // QSettings, entao migrar nao muda o comportamento de quem nunca configurou.
+  // O caminho nasce vazio, como o do FFmpeg: adivinhar errado em silencio e
+  // pior que pedir.
+  define(comfyuiPath, "comfyuiPath", QMetaType::QString, "");
+  define(comfyuiUrl, "comfyuiUrl", QMetaType::QString, "http://127.0.0.1:8188");
   define(rhubarbTimeout, "rhubarbTimeout", QMetaType::Int, 600, 0,
+         std::numeric_limits<int>::max());
+  define(whisperPath, "whisperPath", QMetaType::QString, "");
+  define(whisperModelPath, "whisperModelPath", QMetaType::QString, "");
+  define(whisperTimeout, "whisperTimeout", QMetaType::Int, 600, 0,
          std::numeric_limits<int>::max());
 
   // Drawing
@@ -654,6 +667,11 @@ void Preferences::definePreferenceItems() {
   // future development.
   define(linkColumnNameWithLevel, "linkColumnNameWithLevel", QMetaType::Bool,
          false);
+  // Vertical scale of the sound column waveform, in percent of the default
+  // amplitude. The drawing code clips at the track edge, so values above
+  // 100 progressively flatten the peaks against the column border.
+  define(soundColumnWaveformAmplitude, "soundColumnWaveformAmplitude",
+         QMetaType::Int, 100, 10, 800);
 
   // Animation
   define(keyframeType, "keyframeType", QMetaType::Int, 2);  // Linear
@@ -666,6 +684,9 @@ void Preferences::definePreferenceItems() {
   define(blankColor, "blankColor", QMetaType::QColor, QColor(Qt::white));
   define(rewindAfterPlayback, "rewindAfterPlayback", QMetaType::Bool, true);
   define(shortPlayFrameCount, "shortPlayFrameCount", QMetaType::Int, 8, 1, 100);
+  // Stored by name, not index: an empty string is the system default.
+  define(audioOutputDevice, "audioOutputDevice", QMetaType::QString, "");
+  setCallBack(audioOutputDevice, &Preferences::setAudioOutputDevice);
   define(previewAlwaysOpenNewFlip, "previewAlwaysOpenNewFlip", QMetaType::Bool,
          false);
   define(fitToFlipbookWhenPreview, "fitToFlipbookWhenPreview", QMetaType::Bool,
@@ -1009,6 +1030,13 @@ void Preferences::setAutosavePeriod() {
 void Preferences::setUndoMemorySize() {
   int memorySize = getIntValue(undoMemorySize);
   TUndoManager::manager()->setUndoMemorySize(memorySize);
+}
+
+//-----------------------------------------------------------------
+
+void Preferences::setAudioOutputDevice() {
+  TSoundOutputDevice::setPreferredDevice(
+      getStringValue(audioOutputDevice).toStdWString());
 }
 
 //-----------------------------------------------------------------

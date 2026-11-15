@@ -841,6 +841,7 @@ public:
     if (Closer closer = read(ModeImage)) {
       TPixelD origColor = TAssistantBase::colorBase;
       TAssistantBase::colorBase = color;
+      TAssistantBase::linkAssistants(**m_reader);
       for(TMetaObjectListCW::iterator i = (*m_reader)->begin(); i != (*m_reader)->end(); ++i) {
         if (*i)
         if (const TAssistantBase *base = (*i)->getHandler<TAssistantBase>())

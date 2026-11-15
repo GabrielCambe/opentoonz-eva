@@ -10,6 +10,7 @@
 #include "saveloadqsettings.h"
 
 #include <QFrame>
+#include <QTimer>
 #include <array>
 
 class SceneViewer;
@@ -65,6 +66,9 @@ protected:
   double m_samplesPerFrame;
   bool m_first         = true;
   TSoundTrack *m_sound = NULL;
+  //! Rebuilds the mixed soundtrack shortly after edits settle, so playback
+  //! never has to build it on its first frame (see onSceneChanged).
+  QTimer m_soundWarmupTimer;
 
   bool m_isActive = false;
 
@@ -140,6 +144,7 @@ protected slots:
   void onSceneSwitched();
   void onFrameTypeChanged();
   void onPlayingStatusChanged(bool playing);
+  void warmUpSoundtrack();
   // for showing/hiding the parts
   void onShowHideActionTriggered(QAction *);
   void onPreviewStatusChanged();

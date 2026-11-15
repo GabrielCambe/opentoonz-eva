@@ -109,11 +109,13 @@ private:
   QWidget* createSavingPage();
   QWidget* createCodecPage();
   QWidget* createAutoLipSyncPage();
+  QWidget* createAIAssistPage();
   QWidget* createDrawingPage();
   QWidget* createToolsPage();
   QWidget* createXsheetPage();
   QWidget* createAnimationPage();
   QWidget* createPreviewPage();
+  QWidget* createAudioPage();
   QWidget* createOnionSkinPage();
   QWidget* createColorsPage();
   QWidget* createVersionControlPage();
@@ -146,6 +148,7 @@ private:
   void onShowXSheetToolbarClicked();
   void onUnifyColumnVisibilityTogglesChanged();
   void onShowXsheetBreadcrumbsClicked();
+  void onSoundColumnWaveformAmplitudeChanged();
   // Animation
   void onModifyExpressionOnMovingReferencesChanged();
   // Preview
@@ -177,6 +180,7 @@ private slots:
   void onAdditionalStyleSheetEdited();
   void onPixelUnitExternallySelected(bool on);
   void onInterfaceFontChanged(const QString& text);
+  void onRefreshAudioDevices();
   void onLutPathChanged();
   void onCheck30bitDisplay();
 

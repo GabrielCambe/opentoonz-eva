@@ -1445,6 +1445,7 @@ QMenuBar *StackedMenuBar::createFullMenuBar() {
   addMenuItem(xsheetMenu, MI_RemoveGlobalKeyframe);
   xsheetMenu->addSeparator();
   addMenuItem(xsheetMenu, MI_LipSyncPopup);
+  addMenuItem(xsheetMenu, MI_TranscribeSoundColumn);
   xsheetMenu->addSeparator();
   addMenuItem(xsheetMenu, MI_RemoveEmptyColumns);
   xsheetMenu->addSeparator();
@@ -1617,6 +1618,7 @@ QMenuBar *StackedMenuBar::createFullMenuBar() {
 #if defined(x64)
   addMenuItem(windowsMenu, MI_OpenStopMotionPanel);
 #endif
+  addMenuItem(windowsMenu, MI_OpenAIAssistPanel);
   addMenuItem(windowsMenu, MI_StartupPopup);
   addMenuItem(windowsMenu, MI_OpenGuidedDrawingControls);
   addMenuItem(windowsMenu, MI_OpenAlignmentPanel);

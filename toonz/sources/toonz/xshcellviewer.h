@@ -8,7 +8,10 @@
 #include "orientation.h"
 
 #include "toonz/txshcell.h"
+#include "toonz/txshsoundtextlevel.h"
 #include "tundo.h"
+
+#include <QList>
 
 // forward declaration
 class XsheetViewer;
@@ -25,6 +28,31 @@ class SetCellMarkUndo final : public TUndo {
 public:
   SetCellMarkUndo(int row, int col, int idAfter);
   void setId(int id) const;
+  void undo() const override;
+  void redo() const override;
+  int getSize() const override;
+  QString getHistoryString() override;
+  int getHistoryType() override;
+};
+
+//! Sets the color of one or more notes (sound text level frames) in one shot,
+//! so recoloring a whole selection is a single undo entry.
+class SetNoteColorUndo final : public TUndo {
+public:
+  struct Note {
+    TXshSoundTextLevelP m_level;
+    int m_frameIndex;
+    int m_idBefore;
+  };
+
+private:
+  QList<Note> m_notes;
+  int m_idAfter;
+
+  void setId(bool before) const;
+
+public:
+  SetNoteColorUndo(const QList<Note> &notes, int idAfter);
   void undo() const override;
   void redo() const override;
   int getSize() const override;
@@ -62,6 +90,8 @@ protected:
 
   void renameCell();
   void renameSoundTextColumn(TXshSoundTextColumn *sndTextCol, const QString &s);
+  //! Returns true when the edited cell belongs to a note (sound text) column
+  bool isEditingNoteColumn();
 
 protected slots:
   void onReturnPressed();
@@ -188,6 +218,7 @@ protected slots:
   // Replace level with another level in the cast
   void onReplaceByCastedLevel(QAction *action);
   void onSetCellMark();
+  void onSetNoteColor();
 };
 
 }  // namespace XsheetGUI
