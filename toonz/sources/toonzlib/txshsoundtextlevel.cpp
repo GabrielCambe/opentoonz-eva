@@ -87,8 +87,7 @@ void TXshSoundTextLevel::loadData(TIStream &is) {
       QString colorIdsStr;
       is >> colorIdsStr;
       m_framesColorId.clear();
-      for (const QString &colorId :
-           colorIdsStr.split(" ", Qt::SkipEmptyParts))
+      for (const QString &colorId : colorIdsStr.split(" ", Qt::SkipEmptyParts))
         m_framesColorId.append(colorId.toInt());
       is.matchEndTag();
     } else

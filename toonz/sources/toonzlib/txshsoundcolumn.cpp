@@ -1226,10 +1226,10 @@ TSoundTrackP TXshSoundColumn::getOverallSoundTrack(int fromFrame, int toFrame,
     TSoundTrackP soundTrack = (!alwaysConvert && format == s->getFormat())
                                   ? s
                                   : TSop::convert(s, format);
-    TPROF_COUNT(alwaysConvert ? "overall.convert.forced"
-                              : (format == s->getFormat()
-                                     ? "overall.convert.skipped"
-                                     : "overall.convert.needed"),
+    TPROF_COUNT(alwaysConvert
+                    ? "overall.convert.forced"
+                    : (format == s->getFormat() ? "overall.convert.skipped"
+                                                : "overall.convert.needed"),
                 1);
 
     int s0delta = 0;

@@ -754,10 +754,10 @@ void BaseViewerPanel::onSceneChanged() {
   if (m_keyFrameButton->getCurrentFrame() != frameIndex)
     m_keyFrameButton->setCurrentFrame(frameIndex);
 
-  // Don't rebuild the soundtrack synchronously here. hasSoundtrack() mixes every
-  // sound column in the scene and this slot runs on every xsheetChanged, so
-  // after a sound edit invalidated the mix it cost a full remix (~180 ms) for
-  // every cell a drag crossed.
+  // Don't rebuild the soundtrack synchronously here. hasSoundtrack() mixes
+  // every sound column in the scene and this slot runs on every xsheetChanged,
+  // so after a sound edit invalidated the mix it cost a full remix (~180 ms)
+  // for every cell a drag crossed.
   //
   // Nor can the rebuild simply be left to the first played frame: playback is
   // clocked by PlaybackExecutor on its own thread, which keeps queueing frames

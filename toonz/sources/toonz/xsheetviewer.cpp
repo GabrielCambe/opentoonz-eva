@@ -1074,7 +1074,7 @@ void XsheetViewer::resetScrubHighlight() {
 QRect XsheetViewer::scrubHighlightRect(int col, int r0, int r1) const {
   if (col < 0 || r1 < r0) return QRect();
 
-  QRect cell = orientation()->rect(PredefinedRect::CELL);
+  QRect cell   = orientation()->rect(PredefinedRect::CELL);
   int firstRow = std::max(0, r0 - 1), lastRow = r1 + 1;
   int firstCol = std::max(0, col - 1), lastCol = col + 1;
 

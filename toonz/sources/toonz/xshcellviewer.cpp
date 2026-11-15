@@ -2673,7 +2673,8 @@ void CellArea::drawSoundTextColumn(QPainter &p, int r0, int r1, int col) {
     // showing the same note. Ids refer to the scene's cell mark palette.
     QColor noteColor;
     if (TXshSoundTextLevel *noteLevel = cell.getSoundTextLevel()) {
-      int noteColorId = noteLevel->getFrameColorId(cell.m_frameId.getNumber() - 1);
+      int noteColorId =
+          noteLevel->getFrameColorId(cell.m_frameId.getNumber() - 1);
       if (noteColorId >= 0) {
         QList<TSceneProperties::CellMark> marks = TApp::instance()
                                                       ->getCurrentScene()
@@ -2682,7 +2683,7 @@ void CellArea::drawSoundTextColumn(QPainter &p, int r0, int r1, int col) {
                                                       ->getCellMarks();
         if (noteColorId < marks.size()) {
           TPixel32 markColor = marks[noteColorId].color;
-          noteColor = QColor(markColor.r, markColor.g, markColor.b);
+          noteColor          = QColor(markColor.r, markColor.g, markColor.b);
         }
       }
     }
@@ -4286,9 +4287,9 @@ void CellArea::createCellMenu(QMenu &menu, bool isCellSelected, TXshCell cell,
 
     TXshSoundTextLevel *noteLevel = cell.getSoundTextLevel();
     if (noteLevel) {
-      QMenu *noteColorsMenu = new QMenu(tr("Note Color"), this);
-      int frameIndex        = cell.m_frameId.getNumber() - 1;
-      int noteColorId       = noteLevel->getFrameColorId(frameIndex);
+      QMenu *noteColorsMenu    = new QMenu(tr("Note Color"), this);
+      int frameIndex           = cell.m_frameId.getNumber() - 1;
+      int noteColorId          = noteLevel->getFrameColorId(frameIndex);
       QAction *noteColorAction = noteColorsMenu->addAction(tr("None"));
       noteColorAction->setCheckable(true);
       noteColorAction->setChecked(noteColorId == -1);

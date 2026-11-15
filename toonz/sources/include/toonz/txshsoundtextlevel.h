@@ -30,7 +30,8 @@ class DVAPI TXshSoundTextLevel final : public TXshLevel {
 
   QList<QString> m_framesText;
   //! Per-note color id, indexed like m_framesText. -1 means "no color".
-  //! Ids refer to the scene's cell mark palette (TSceneProperties::getCellMark).
+  //! Ids refer to the scene's cell mark palette
+  //! (TSceneProperties::getCellMark).
   QList<int> m_framesColorId;
 
 public:

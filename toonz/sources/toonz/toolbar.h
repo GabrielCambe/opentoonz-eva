@@ -21,9 +21,9 @@ class Toolbar final : public QToolBar {
   // What the last rebuild put on the toolbar, so updateToolbar() can skip the
   // remove-every-action / add-them-back rebuild when nothing would change.
   std::vector<int> m_lastLayout;
-  bool m_hasLastLayout        = false;
-  bool m_lastExpanded         = false;
-  int m_lastLevelBasedDisplay = -1;
+  bool m_hasLastLayout              = false;
+  bool m_lastExpanded               = false;
+  int m_lastLevelBasedDisplay       = -1;
   Qt::Orientation m_lastOrientation = Qt::Horizontal;
 
 public:

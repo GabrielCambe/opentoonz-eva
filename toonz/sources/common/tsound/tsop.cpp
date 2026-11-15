@@ -670,8 +670,8 @@ TSoundTrackP TSop::convert(const TSoundTrackP &src,
   // units = source samples converted. The whole level gets converted even when
   // the caller only needs a few frames of it.
   TPROF_SCOPE(sp_t, "TSop::convert");
-  sp_t.setUnits((uint64_t)(src->getSampleCount() > 0 ? src->getSampleCount()
-                                                     : 0));
+  sp_t.setUnits(
+      (uint64_t)(src->getSampleCount() > 0 ? src->getSampleCount() : 0));
   TINT32 dstSampleCount =
       (TINT32)(src->getSampleCount() *
                (dstFormat.m_sampleRate / (double)src->getSampleRate()));

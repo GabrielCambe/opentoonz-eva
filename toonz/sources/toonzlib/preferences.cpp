@@ -531,8 +531,7 @@ void Preferences::definePreferenceItems() {
   // O caminho nasce vazio, como o do FFmpeg: adivinhar errado em silencio e
   // pior que pedir.
   define(comfyuiPath, "comfyuiPath", QMetaType::QString, "");
-  define(comfyuiUrl, "comfyuiUrl", QMetaType::QString,
-         "http://127.0.0.1:8188");
+  define(comfyuiUrl, "comfyuiUrl", QMetaType::QString, "http://127.0.0.1:8188");
   define(rhubarbTimeout, "rhubarbTimeout", QMetaType::Int, 600, 0,
          std::numeric_limits<int>::max());
   define(whisperPath, "whisperPath", QMetaType::QString, "");

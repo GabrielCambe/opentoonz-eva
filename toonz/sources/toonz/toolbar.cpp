@@ -175,8 +175,8 @@ void Toolbar::updateToolbar() {
       TTool *tool = TTool::getTool(buttonLayout[idx].toolName, targetType);
       if (tool) tool->updateEnabled(rowIndex, colIndex);
       bool isSeparator = !strncmp(buttonLayout[idx].toolName, "Separator", 9);
-      bool enable =
-          !levelBasedDisplay ? true
+      bool enable      = !levelBasedDisplay
+                             ? true
                              : (!tool ? actionEnabled : tool->isEnabled());
       if (!enable && !strncmp(buttonLayout[idx].toolName, T_Plastic, 9) &&
           (m_toolbarLevel & LEVELCOLUMN_XSHLEVEL))

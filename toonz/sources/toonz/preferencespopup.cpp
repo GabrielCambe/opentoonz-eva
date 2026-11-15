@@ -788,13 +788,13 @@ void PreferencesPopup::onShowXsheetBreadcrumbsClicked() {
 void PreferencesPopup::onSoundColumnWaveformAmplitudeChanged() {
   // the waveform is precomputed and cached per level, so every loaded sound
   // level has to be recomputed before the xsheet is repainted
-  ToonzScene *scene = TApp::instance()->getCurrentScene()->getScene();
+  ToonzScene* scene = TApp::instance()->getCurrentScene()->getScene();
   if (scene) {
-    TLevelSet *levelSet = scene->getLevelSet();
+    TLevelSet* levelSet = scene->getLevelSet();
     for (int i = 0; i < levelSet->getLevelCount(); i++) {
-      TXshLevel *level = levelSet->getLevel(i);
+      TXshLevel* level = levelSet->getLevel(i);
       if (!level) continue;
-      TXshSoundLevel *soundLevel = level->getSoundLevel();
+      TXshSoundLevel* soundLevel = level->getSoundLevel();
       if (soundLevel) soundLevel->computeValues();
     }
   }
@@ -3033,7 +3033,8 @@ void PreferencesPopup::onChange() {
     m_pref->setValue(id, field->getPath());
   else if (DVGui::LineEdit* edit = dynamic_cast<DVGui::LineEdit*>(senderWidget))
     // Precisa ficar depois de IntLineEdit e DoubleValueLineEdit, que herdam
-    // desta classe: antes deles, este ramo capturaria todos os campos numericos.
+    // desta classe: antes deles, este ramo capturaria todos os campos
+    // numericos.
     m_pref->setValue(id, edit->text());
   else if (SizeField* field = dynamic_cast<SizeField*>(senderWidget))
     m_pref->setValue(id, field->getValue());
